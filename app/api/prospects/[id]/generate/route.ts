@@ -1,0 +1,46 @@
+import { jsonError, parseId, serverError } from "@/lib/api";
+import { AiError, generateDraft } from "@/lib/ai";
+import { requireUserId } from "@/lib/auth/current-user";
+import { generateDemoDraft } from "@/lib/demo";
+import { getInstructions, getProfile, getProspect, saveDraft } from "@/lib/repo";
+
+type Context = { params: Promise<{ id: string }> };
+
+export async function POST(_request: Request, { params }: Context) {
+  try {
+    const userId = await requireUserId();
+    const id = parseId((await params).id);
+    if (id === null) return jsonError("Identifiant invalide.");
+    const prospect = await getProspect(userId, id);
+    if (!prospect) return jsonError("Prospect introuvable.", 404);
+
+    const profile = await getProfile(userId);
+    const instructions = await getInstructions(userId);
+
+    let content: { subject: string; emailBody: string; whatsappMessage: string };
+    let generatedBy: "ia" | "demo" = "demo";
+    let notice: string | null = null;
+
+    try {
+      const generated = await generateDraft(prospect, profile, instructions);
+      content = {
+        subject: generated.subject,
+        emailBody: generated.emailBody,
+        whatsappMessage: generated.whatsappMessage,
+      };
+      generatedBy = generated.generatedBy === "ia" ? "ia" : "demo";
+    } catch (error) {
+      if (!(error instanceof AiError)) throw error;
+      // Repli sur le gabarit local : le bouton produit toujours un brouillon exploitable,
+      // avec une explication claire lorsque l'IA n'a pas pu répondre.
+      content = generateDemoDraft(profile, instructions, prospect);
+      generatedBy = "demo";
+      notice = `L'IA n'a pas pu rédiger ce message : ${error.message} Un gabarit de secours a été généré à partir de votre profil et de cette fiche.`;
+    }
+
+    const draft = await saveDraft(userId, id, content, generatedBy);
+    return Response.json({ draft, mode: generatedBy, notice });
+  } catch (error) {
+    return serverError(error);
+  }
+}

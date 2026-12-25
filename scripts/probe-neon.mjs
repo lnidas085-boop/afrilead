@@ -1,0 +1,13 @@
+import fs from "node:fs";
+import { neon } from "@neondatabase/serverless";
+const env = fs.readFileSync(".env.local", "utf8");
+const url = env.match(/^DATABASE_URL=(.*)$/m)[1].replace(/^"|"$/g, "");
+const sql = neon(url);
+const rows = await sql`SELECT id, created_at, created_at::text AS ts_text, brief_json FROM research_runs LIMIT 1`;
+console.log(JSON.stringify(rows[0]));
+console.log("created_at type:", rows[0]?.created_at instanceof Date ? "Date" : typeof rows[0]?.created_at);
+console.log("brief_json type:", typeof rows[0]?.brief_json);
+const p = await sql`SELECT id, rating, created_at FROM prospects LIMIT 1`;
+console.log("created_at prospect:", p[0]?.created_at instanceof Date ? "Date" : typeof p[0]?.created_at);
+const tables = await sql`SELECT * FROM whatsapp_settings LIMIT 1`;
+console.log("wa keys:", Object.keys(tables[0] || {}).join(","));
