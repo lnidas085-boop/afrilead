@@ -33,7 +33,7 @@ function freemodelConfig(): ProviderConfig | null {
     label: "FreeModel",
     apiKey,
     baseUrl: trimSlash((process.env.FREEMODEL_BASE_URL ?? "").trim() || "https://freemodel.in/v1"),
-    model: (process.env.FREEMODEL_MODEL ?? "").trim() || "deepseek-v4-p1-1214",
+    model: (process.env.FREEMODEL_MODEL ?? "").trim() || "deepseek-v4.1-flash-1017",
   };
 }
 

@@ -5,7 +5,7 @@ AfriLead est un **SaaS multi-utilisateurs hébergé dans le cloud** : chaque com
 
 - **Comptes** : inscription / connexion par e-mail et mot de passe via **Neon Auth** (Managed Better Auth), sessions sécurisées par cookies HttpOnly. Google OAuth peut être ajouté ensuite.
 - **Base de données** : **Neon PostgreSQL 17** (serverless, HTTP). Toutes les tables métier portent un `user_id` et chaque requête est filtrée par l'utilisateur connecté.
-- **IA** : **FreeModel** en fournisseur principal (`FREEMODEL_API_KEY`, modèle `deepseek-v4-p1-1214`) et **Arena** en secours automatique (`ARENA_API_KEY`, modèle `deepseek-v4p1-flash-1214`). Sans clé, l'application bascule en **mode démo** (gabarits locaux, badge « Mode démo »).
+- **IA** : **FreeModel** en fournisseur principal (`FREEMODEL_API_KEY`, modèle `deepseek-v4.1-flash-1017`) et **Arena** en secours automatique (`ARENA_API_KEY`, modèle `deepseek-v4p1-flash-1214`). Sans clé, l'application bascule en **mode démo** (gabarits locaux, badge « Mode démo »).
 - **Aucune dépendance locale en production** : pas d'OpenCode, pas de SQLite, pas de fichiers sur disque. Les clés API restent **côté serveur** et ne sont jamais envoyées au navigateur.
 
 ## Fonctionnalités
@@ -53,7 +53,7 @@ Copiez `.env.example` en `.env.local` pour le développement local. En productio
 | `NEON_AUTH_COOKIE_SECRET` | Secret de signature des cookies de session |
 | `FREEMODEL_API_KEY` | Clé API FreeModel (fournisseur IA principal) |
 | `FREEMODEL_BASE_URL` | Défaut : `https://freemodel.in/v1` |
-| `FREEMODEL_MODEL` | Défaut : `deepseek-v4-p1-1214` |
+| `FREEMODEL_MODEL` | Défaut : `deepseek-v4.1-flash-1017` |
 | `ARENA_API_KEY` | Clé API Arena (secours automatique) |
 | `ARENA_BASE_URL` | Défaut : `https://api.arena.ai/v1` |
 | `ARENA_MODEL` | Défaut : `deepseek-v4p1-flash-1214` |
