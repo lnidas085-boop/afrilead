@@ -46,3 +46,6 @@ next-env.d.ts
 # base SQLite locale (données personnelles)
 /data/
 .neon
+
+# Local Netlify folder
+.netlify
