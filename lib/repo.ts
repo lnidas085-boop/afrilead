@@ -621,6 +621,58 @@ export async function addChatMessage(
   return mapChatMessage(rows[0]);
 }
 
+/* ------------------------------- Onboarding -------------------------------- */
+
+const ONBOARDING_SETTING_KEY = "onboarding";
+
+/**
+ * Indique si l'utilisateur a terminé l'onboarding.
+ * Les comptes existants qui ont déjà un profil rempli sont considérés comme
+ * ayant terminé (le drapeau est enregistré au premier passage).
+ */
+export async function isOnboardingComplete(userId: string): Promise<boolean> {
+  try {
+    const rows = await query<SettingRow>(
+      "SELECT value FROM app_settings WHERE user_id = $1 AND key = $2",
+      [userId, ONBOARDING_SETTING_KEY],
+    );
+    if (rows[0]) {
+      const parsed = parseJsonValue<unknown>(rows[0].value, null);
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        (parsed as Record<string, unknown>).completed === true
+      ) {
+        return true;
+      }
+    }
+    const profile = await getProfile(userId);
+    if (profile.companyName.trim().length > 0) {
+      await completeOnboarding(userId);
+      return true;
+    }
+    return false;
+  } catch (error) {
+    console.error("[onboarding] isOnboardingComplete", error);
+    // En cas d'erreur passagère, ne pas bloquer l'accès à l'espace de travail.
+    return true;
+  }
+}
+
+export async function completeOnboarding(userId: string): Promise<void> {
+  await query(
+    `INSERT INTO app_settings (user_id, key, value, updated_at) VALUES ($1, $2, $3::jsonb, $4)
+     ON CONFLICT (user_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+    [
+      userId,
+      ONBOARDING_SETTING_KEY,
+      JSON.stringify({ completed: true, completedAt: nowIso() }),
+      nowIso(),
+    ],
+  );
+}
+
 /* ------------------------------ Réglages IA ------------------------------- */
 
 const AI_MODEL_SETTING_KEY = "ai_model";

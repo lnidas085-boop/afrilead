@@ -233,7 +233,7 @@ export default function Nav() {
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
-  const isAuthPage = pathname.startsWith("/auth");
+  const isAuthPage = pathname.startsWith("/auth") || pathname.startsWith("/onboarding");
 
   useEffect(() => {
     if (isAuthPage) return;
