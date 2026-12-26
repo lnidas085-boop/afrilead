@@ -316,6 +316,12 @@ export async function getDraft(userId: string, prospectId: number): Promise<Draf
   return rows[0] ? mapDraft(rows[0]) : null;
 }
 
+/** Tous les brouillons de l'utilisateur, indexés par identifiant de prospect. */
+export async function listDraftsByProspect(userId: string): Promise<Map<number, Draft>> {
+  const rows = await query<DraftRow>("SELECT * FROM drafts WHERE user_id = $1", [userId]);
+  return new Map(rows.map((row) => [Number(row.prospect_id), mapDraft(row)]));
+}
+
 export async function saveDraft(
   userId: string,
   prospectId: number,

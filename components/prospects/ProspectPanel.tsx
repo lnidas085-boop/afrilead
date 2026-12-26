@@ -23,6 +23,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import ProspectForm, { prospectToInput } from "./ProspectForm";
+import ExportMenu from "./ExportMenu";
 import { Stars, StatusBadge } from "./StatusBadge";
 import { Field } from "../Field";
 import { Alert, Skeleton, cx } from "@/components/ui";
@@ -404,6 +405,10 @@ export default function ProspectPanel({
                 </div>
               ) : null}
             </div>
+
+            {prospect ? (
+              <ExportMenu compact ids={[prospect.id]} className="shrink-0" />
+            ) : null}
 
             <button
               type="button"

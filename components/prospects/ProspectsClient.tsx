@@ -20,6 +20,7 @@ import Modal from "./Modal";
 import ProspectForm, { EMPTY_PROSPECT } from "./ProspectForm";
 import ProspectPanel from "./ProspectPanel";
 import ImportModal from "./ImportModal";
+import ExportMenu from "./ExportMenu";
 import { Stars, StatusBadge } from "./StatusBadge";
 import { Alert, EmptyState, PageHeader, Skeleton, cx } from "@/components/ui";
 import { btnGhost, btnPrimary, btnSecondary, cardBase, inputBase } from "@/lib/ui";
@@ -305,6 +306,10 @@ export default function ProspectsClient() {
         description="Gérez votre liste, importez vos contacts en CSV et laissez l'IA rédiger un email et un message WhatsApp pour chaque prospect — sans rien inventer."
         actions={
           <>
+            <ExportMenu
+              ids={filtered.map((p) => p.id)}
+              disabled={loading || filtered.length === 0}
+            />
             <button type="button" className={btnSecondary} onClick={() => setImportOpen(true)}>
               <Upload className="h-4 w-4" aria-hidden="true" />
               Importer un CSV
