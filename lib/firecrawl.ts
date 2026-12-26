@@ -131,17 +131,20 @@ export async function firecrawlSearch(
   }
   const baseUrl = trimSlash((process.env.FIRECRAWL_BASE_URL ?? "").trim() || DEFAULT_BASE_URL);
   const limit = Math.min(Math.max(options.limit ?? 4, 1), 10);
-  const timeoutMs = options.timeoutMs ?? 45_000;
+  const timeoutMs = options.timeoutMs ?? 30_000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    // Optimisation crédits : recherche seule (2 crédits pour 1 à 10 résultats) sans
+    // scrapeOptions (1 crédit/page en plus). Les « highlights » Firecrawl, activés par
+    // défaut, renvoient déjà dans `description` les passages pertinents de la page.
     const body: Record<string, unknown> = {
       query: query.slice(0, 500),
       limit,
       timeout: Math.max(timeoutMs - 2_000, 5_000),
       highlights: { maxCharacters: 1200 },
-      scrapeOptions: { formats: [{ type: "markdown" }] },
+      lane: "instant",
     };
     if (options.country) body.country = options.country;
 

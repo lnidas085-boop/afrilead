@@ -149,8 +149,10 @@ export async function enrichProspectFromWeb(
     throw new FirecrawlError("Le prospect n'a pas de nom exploitable pour la recherche web.");
   }
   const query = buildQuery(prospect);
+  // 8 résultats coûtent le même prix que 4 (2 crédits Firecrawl jusqu'à 10 résultats)
+  // et augmentent les chances de trouver une source réellement pertinente.
   const results = await firecrawlSearch(query, {
-    limit: 6,
+    limit: 8,
     country: firecrawlCountryCode(profile?.countryCode),
   });
   if (results.length === 0) {
@@ -178,8 +180,9 @@ export async function enrichProspectFromWeb(
           source: index + 1,
           titre: result.title.slice(0, 200),
           url: result.url,
-          description: result.description.slice(0, 400),
-          extrait: cleanText(result.markdown, MAX_MARKDOWN_PER_RESULT),
+          description: result.description.slice(0, 800),
+          // Sans scrape complet, le passage pertinent renvoyé par Firecrawl est dans `description`.
+          extrait: cleanText(result.markdown || result.description, MAX_MARKDOWN_PER_RESULT),
         }),
       )
       .join("\n");
