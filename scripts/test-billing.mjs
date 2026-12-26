@@ -3,7 +3,7 @@
 // Le compte de test et toutes ses données sont supprimés à la fin (via DATABASE_URL).
 // Ce script refuse de créer un paiement réel : il vérifie que la clé locale est sk_test_.
 
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import { neon } from "@neondatabase/serverless";
@@ -187,6 +187,32 @@ async function testSasPayUnit() {
         send(404, { message: "Transaction introuvable.", code: "not_found" });
         return;
       }
+      if (scenario === "checkout-create") {
+        send(201, {
+          success: true,
+          data: {
+            id: "sess_mock",
+            slug: "slug_mock",
+            checkout_url: "https://pay.saspay.me/checkout/slug_mock",
+            status: "PENDING",
+          },
+        });
+        return;
+      }
+      if (scenario === "checkout-status") {
+        send(200, {
+          success: true,
+          data: {
+            id: "sess_mock",
+            slug: "slug_mock",
+            status: "PAID",
+            transaction_id: "tx_mock",
+            transaction_status: "SUCCESS",
+            transaction_reference: "ref_mock",
+          },
+        });
+        return;
+      }
       send(200, { ok: true });
     });
   });
@@ -269,6 +295,73 @@ async function testSasPayUnit() {
       check("Montant non décimal : refus attendu", false);
     } catch (error) {
       check("Montant non décimal refusé localement", error?.code === "invalid_amount" && calls.length === 0, error?.message);
+    }
+
+    scenario = "checkout-create";
+    calls.length = 0;
+    const checkoutInput = {
+      amount: "9900.00",
+      currency: "XAF",
+      description: "AfriLead Solo — 30 jours",
+      country: "CM",
+      customer_email: "client@example.com",
+      customer_name: "Test Client",
+      customer_phone: "+237677123450",
+      return_url: "https://afrilead.netlify.app/abonnement",
+      metadata: { intent_id: 42, flow: "checkout_session" },
+      fee_charge_mode: "DEDUCTED",
+    };
+    const session = await saspay.createCheckoutSession(checkoutInput);
+    const checkoutBody = JSON.parse(calls[0]?.body || "{}");
+    check(
+      "Checkout : session créée et URL récupérée",
+      session.id === "sess_mock" && session.checkout_url === "https://pay.saspay.me/checkout/slug_mock" && session.status === "PENDING",
+      JSON.stringify(session),
+    );
+    check(
+      "Checkout : POST /checkout-sessions/ sans Idempotency-Key",
+      calls[0]?.method === "POST" && calls[0]?.url === "/api/v1/checkout-sessions/" && !calls[0]?.headers["idempotency-key"],
+      `${calls[0]?.url} ${calls[0]?.headers["idempotency-key"] ?? ""}`,
+    );
+    check(
+      "Checkout : montant décimal, XAF, CM et DEDUCTED transmis",
+      checkoutBody.amount === "9900.00" &&
+        checkoutBody.currency === "XAF" &&
+        checkoutBody.country === "CM" &&
+        checkoutBody.fee_charge_mode === "DEDUCTED",
+      JSON.stringify(checkoutBody),
+    );
+    check(
+      "Checkout : return_url et metadata transmis",
+      checkoutBody.return_url === "https://afrilead.netlify.app/abonnement" &&
+        checkoutBody.metadata?.intent_id === 42 &&
+        checkoutBody.metadata?.flow === "checkout_session",
+      JSON.stringify({ return_url: checkoutBody.return_url, metadata: checkoutBody.metadata }),
+    );
+
+    scenario = "checkout-status";
+    calls.length = 0;
+    const sessionStatus = await saspay.getCheckoutSessionStatus("sess_mock");
+    check(
+      "Checkout : statut de session parsé",
+      calls[0]?.method === "GET" &&
+        calls[0]?.url === "/api/v1/checkout-sessions/sess_mock/status/" &&
+        sessionStatus.status === "PAID" &&
+        sessionStatus.transactionId === "tx_mock" &&
+        sessionStatus.transactionStatus === "SUCCESS",
+      JSON.stringify(sessionStatus),
+    );
+
+    calls.length = 0;
+    try {
+      await saspay.createCheckoutSession({ ...checkoutInput, amount: "9900" });
+      check("Checkout : montant non décimal refusé", false);
+    } catch (error) {
+      check(
+        "Checkout : montant non décimal refusé localement",
+        error?.code === "invalid_amount" && calls.length === 0,
+        error?.message,
+      );
     }
   } finally {
     if (previousKey === undefined) delete process.env.SASPAY_API_KEY;
@@ -451,172 +544,326 @@ async function main() {
 
   if (process.env.TEST_SAFE_ONLY === "1" || !isLocal) return;
 
-  console.log("\n--- Paiement Mobile Money sandbox (SasPay) ---");
+  console.log("\n--- Paiement Mobile Money sandbox (SasPay checkout hébergé) ---");
+  const sandboxBase = "https://sandbox-api.saspay.me/api/v1";
+  const sandboxAuthHeaders = { Authorization: `Bearer ${apiKey}`, Accept: "application/json" };
+  async function sandboxSoftpay(phone, amount = "9900.00") {
+    const res = await fetch(`${sandboxBase}/payments/softpay/`, {
+      method: "POST",
+      headers: {
+        ...sandboxAuthHeaders,
+        "Content-Type": "application/json",
+        "Idempotency-Key": randomUUID(),
+      },
+      body: JSON.stringify({
+        amount,
+        currency: "XAF",
+        country: "CM",
+        network: "mtn_cm",
+        description: "Test webhook checkout AfriLead",
+        customer: { email, first_name: "Test", last_name: "Billing", phone },
+        fee_charge_mode: "DEDUCTED",
+      }),
+    });
+    const json = await res.json().catch(() => null);
+    return { status: res.status, data: json?.data ?? json };
+  }
+
   const badPhone = await request("/api/billing/checkout", {
     method: "POST",
-    body: { plan: "solo", period: "monthly", network: "mtn_cm", phone: "12345" },
+    body: { plan: "solo", period: "monthly", phone: "12345" },
   });
   check("Téléphone invalide refusé (400)", badPhone.status === 400, `${badPhone.status} ${badPhone.text.slice(0, 200)}`);
   const badNetwork = await request("/api/billing/checkout", {
     method: "POST",
-    body: { plan: "solo", period: "monthly", network: "moov_cm", phone: "+237677123450" },
+    body: { plan: "solo", period: "monthly", network: "moov_cm" },
   });
   check("Réseau hors Cameroun refusé (400)", badNetwork.status === 400, `${badNetwork.status} ${badNetwork.text.slice(0, 200)}`);
 
   const checkoutOk = await request("/api/billing/checkout", {
     method: "POST",
-    body: { plan: "solo", period: "monthly", network: "mtn_cm", phone: "+237 677 12 34 50" },
+    body: { plan: "solo", period: "monthly", phone: "+237 677 12 34 50" },
   });
-  check("Checkout solo mensuel créé (201)", checkoutOk.status === 201 && Boolean(checkoutOk.json?.paymentId) && Number.isSafeInteger(checkoutOk.json?.intentId), `${checkoutOk.status} ${checkoutOk.text.slice(0, 300)}`);
+  check(
+    "Session checkout solo mensuel créée (201)",
+    checkoutOk.status === 201 &&
+      Boolean(checkoutOk.json?.paymentId) &&
+      Number.isSafeInteger(checkoutOk.json?.intentId) &&
+      typeof checkoutOk.json?.checkoutUrl === "string" &&
+      /^https:\/\//.test(checkoutOk.json.checkoutUrl),
+    `${checkoutOk.status} ${checkoutOk.text.slice(0, 300)}`,
+  );
   const successIntentId = checkoutOk.json?.intentId ?? null;
-  const successPaymentId = checkoutOk.json?.paymentId ?? null;
+  const successSessionId = checkoutOk.json?.sessionId ?? checkoutOk.json?.paymentId ?? null;
 
-  if (successIntentId && successPaymentId) {
+  if (successIntentId && successSessionId) {
     const intentRows = await sql.query("SELECT * FROM billing_intents WHERE id = $1", [successIntentId]);
     const intent = intentRows[0];
     check("Montant stocké en chaîne décimale 9900.00", intent?.amount === "9900.00" && intent?.currency === "XAF", `${intent?.amount} ${intent?.currency}`);
     const intentMetadata = typeof intent?.metadata === "string" ? JSON.parse(intent.metadata) : (intent?.metadata ?? {});
     check("Téléphone normalisé +237677123450", intentMetadata?.phone === "+237677123450", JSON.stringify(intentMetadata));
+    check(
+      "Session checkout stockée (id, flux, session_id, PENDING)",
+      intent?.saspay_payment_id === successSessionId &&
+        intentMetadata?.flow === "checkout_session" &&
+        intentMetadata?.session_id === successSessionId &&
+        intent?.status === "PENDING",
+      JSON.stringify({ pay: intent?.saspay_payment_id, status: intent?.status, meta: intentMetadata }),
+    );
+    const beforePay = await getBilling();
+    check(
+      "Session créée sans paiement : offre inchangée (essai)",
+      beforePay.json?.billing?.subscription?.plan === "trial" && beforePay.json?.billing?.subscription?.active === true,
+      JSON.stringify(beforePay.json?.billing?.subscription),
+    );
 
     if (apiKey.startsWith("sk_test_")) {
-      const verifyRes = await fetch(`https://sandbox-api.saspay.me/api/v1/payments/${encodeURIComponent(successPaymentId)}/verify/`, {
-        headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
-      });
-      const verifyJson = await verifyRes.json().catch(() => null);
-      const v = verifyJson?.data ?? verifyJson;
-      check("SasPay sandbox : statut SUCCESS", verifyRes.ok && v?.status === "SUCCESS", `${verifyRes.status} ${JSON.stringify(v)?.slice(0, 200)}`);
-      if (v?.fee_charge_mode === "DEDUCTED") {
-        check("SasPay sandbox : frais à notre charge (DEDUCTED)", true);
-      } else {
-        // Réglage externe au compte marchand SasPay : sans « Autoriser le choix du mode de frais par l'API »
-        // (ou DEDUCTED par défaut), SasPay ignore fee_charge_mode et applique ADD_ON.
-        console.log(
-          `WARN SasPay renvoie fee_charge_mode=${v?.fee_charge_mode ?? "?"} (attendu DEDUCTED). Activez « Autoriser le choix du mode de frais par l'API » ou le mode DEDUCTED par défaut dans le tableau de bord SasPay (Paramètres → Frais), sinon le client paie les frais en plus du prix affiché.`,
-        );
+      // Simule la transaction payée de la session : paiement sandbox SUCCESS (numéro finissant par 0).
+      const sim = await sandboxSoftpay("+237677123450");
+      const simId = sim.data?.id ?? null;
+      check(
+        "SasPay sandbox : transaction de test créée",
+        (sim.status === 200 || sim.status === 201) && Boolean(simId),
+        `${sim.status} ${JSON.stringify(sim.data)?.slice(0, 200)}`,
+      );
+      if (simId) {
+        const verifyRes = await fetch(`${sandboxBase}/payments/${encodeURIComponent(simId)}/verify/`, {
+          headers: sandboxAuthHeaders,
+        });
+        const verifyJson = await verifyRes.json().catch(() => null);
+        const v = verifyJson?.data ?? verifyJson;
+        check("SasPay sandbox : statut SUCCESS", verifyRes.ok && v?.status === "SUCCESS", `${verifyRes.status} ${JSON.stringify(v)?.slice(0, 200)}`);
+        if (v?.fee_charge_mode === "DEDUCTED") {
+          check("SasPay sandbox : frais à notre charge (DEDUCTED)", true);
+        } else {
+          // Réglage externe au compte marchand SasPay : sans « Autoriser le choix du mode de frais par l'API »
+          // (ou DEDUCTED par défaut), SasPay ignore fee_charge_mode et applique ADD_ON.
+          console.log(
+            `WARN SasPay renvoie fee_charge_mode=${v?.fee_charge_mode ?? "?"} (attendu DEDUCTED). Activez « Autoriser le choix du mode de frais par l'API » ou le mode DEDUCTED par défaut dans le tableau de bord SasPay (Paramètres → Frais), sinon le client paie les frais en plus du prix affiché.`,
+          );
+        }
+        check("SasPay sandbox : montant demandé 9900.00 XAF", v?.requested_amount === "9900.00" && v?.currency === "XAF", `${v?.requested_amount} ${v?.currency}`);
+
+        if (v?.status === "SUCCESS") {
+          const successTxId = simId;
+          const successHook = await sendWebhook(
+            JSON.stringify({
+              event: "transaction.success",
+              data: { id: successTxId, checkout_session: successSessionId, status: "SUCCESS" },
+            }),
+          );
+          check(
+            "Webhook transaction.success checkout : activé après vérification",
+            successHook.status === 200 && successHook.json?.activated === true,
+            `${successHook.status} ${successHook.text.slice(0, 200)}`,
+          );
+
+          const verifyPay = await request(`/api/billing/payments/${successIntentId}`);
+          const b1 = verifyPay.json?.billing;
+          check("Vérification paiement : SUCCESS et activation", verifyPay.status === 200 && verifyPay.json?.status === "SUCCESS" && verifyPay.json?.activated === true, `${verifyPay.status} ${verifyPay.text.slice(0, 250)}`);
+          check("Offre Solo activée", b1?.subscription?.plan === "solo" && b1?.subscription?.active === true && b1?.subscription?.isTrial === false && b1?.subscription?.billingPeriod === "monthly", JSON.stringify(b1?.subscription));
+          check("Quotas Solo appliqués", b1?.limits?.prospects === 500 && b1?.limits?.drafts === 150 && b1?.limits?.enrichments === 30 && b1?.limits?.apifyRuns === 10 && b1?.limits?.j360Searches === 100 && b1?.limits?.j360MaxPages === 5 && b1?.limits?.aiCredits === 250 && b1?.limits?.whatsappEnabled === false, JSON.stringify(b1?.limits));
+
+          const subRows = await sql.query("SELECT plan, saspay_payment_id FROM subscriptions WHERE user_id = $1", [testUserId]);
+          check("Abonnement rattaché à la transaction SasPay", subRows[0]?.saspay_payment_id === successTxId, `${subRows[0]?.saspay_payment_id} vs ${successTxId}`);
+          const intentAfter = await sql.query("SELECT saspay_payment_id, status, metadata FROM billing_intents WHERE id = $1", [successIntentId]);
+          const metaAfter = typeof intentAfter[0]?.metadata === "string" ? JSON.parse(intentAfter[0].metadata) : intentAfter[0]?.metadata;
+          check(
+            "Intention liée à la transaction, session conservée",
+            intentAfter[0]?.saspay_payment_id === successTxId &&
+              intentAfter[0]?.status === "SUCCESS" &&
+              metaAfter?.session_id === successSessionId &&
+              metaAfter?.transaction_id === successTxId,
+            JSON.stringify({ pay: intentAfter[0]?.saspay_payment_id, status: intentAfter[0]?.status, meta: metaAfter }),
+          );
+
+          const periodEnd1 = b1?.subscription?.periodEnd;
+          const verifyAgain = await request(`/api/billing/payments/${successIntentId}`);
+          check("Activation idempotente (période inchangée)", verifyAgain.json?.billing?.subscription?.periodEnd === periodEnd1, `${periodEnd1} vs ${verifyAgain.json?.billing?.subscription?.periodEnd}`);
+          const subCount = await sql.query("SELECT count(*)::int AS count FROM subscriptions WHERE user_id = $1", [testUserId]);
+          check("Une seule ligne d'abonnement", Number(subCount[0]?.count) === 1, subCount[0]?.count);
+
+          const retrySuccess = await request(`/api/billing/payments/${successIntentId}/retry`, { method: "POST" });
+          check("Relance d'un paiement déjà réussi refusée (409)", retrySuccess.status === 409 && retrySuccess.json?.code === "already_success", `${retrySuccess.status} ${retrySuccess.text.slice(0, 200)}`);
+
+          const waSolo = await request("/api/whatsapp/status");
+          check("WhatsApp toujours bloqué en Solo", waSolo.status === 403 && waSolo.json?.code === "feature_locked", `${waSolo.status} ${waSolo.text.slice(0, 200)}`);
+
+          // Quota brouillons du nouveau cycle Solo.
+          await setUsage(testUserId, { drafts: 150, ai_credits: 250 });
+          const soloBlocked = await request(`/api/billing/checkout`, {
+            method: "POST",
+            body: { plan: "solo", period: "monthly", phone: "12345" },
+          });
+          check("Requête invalide n'affecte pas l'abonnement", soloBlocked.status === 400 && (await getBilling()).json?.billing?.subscription?.plan === "solo");
+          if (prospectId) {
+            const soloGenBlocked = await request(`/api/prospects/${prospectId}/generate`, { method: "POST" });
+            check("Nouveau quota Solo appliqué aux brouillons (402)", soloGenBlocked.status === 402 && soloGenBlocked.json?.code === "quota_exceeded", `${soloGenBlocked.status} ${soloGenBlocked.text.slice(0, 200)}`);
+          }
+          await setUsage(testUserId, { drafts: 0, ai_credits: 0 });
+
+          console.log("\n--- Webhook SasPay signé ---");
+          const testBody = JSON.stringify({ event: "webhook.test", data: {} });
+          const noHeaders = await sendWebhook(testBody, { includeHeaders: false });
+          check("Webhook sans signature refusé (403)", noHeaders.status === 403 && noHeaders.json?.code === "missing_headers", `${noHeaders.status} ${noHeaders.text.slice(0, 200)}`);
+          const staleTs = String(Math.floor(Date.now() / 1000) - 400);
+          const stale = await sendWebhook(testBody, { timestamp: staleTs, signature: sign(testBody, staleTs) });
+          check("Webhook horodatage > 300 s refusé (403)", stale.status === 403 && stale.json?.code === "stale_timestamp", `${stale.status} ${stale.text.slice(0, 200)}`);
+          const badSig = await sendWebhook(testBody, { signature: "deadbeef" });
+          check("Webhook signature invalide refusée (403)", badSig.status === 403 && badSig.json?.code === "invalid_signature", `${badSig.status} ${badSig.text.slice(0, 200)}`);
+          const testHook = await sendWebhook(testBody, { event: "webhook.test" });
+          check("Webhook webhook.test accepté (200)", testHook.status === 200 && testHook.json?.received === true, `${testHook.status} ${testHook.text.slice(0, 200)}`);
+          const pingBody = JSON.stringify({ data: {}, event: "webhook.ping" });
+          const pingHook = await sendWebhook(pingBody, { event: "webhook.ping" });
+          check("Webhook webhook.ping (sonde dashboard) accepté (200)", pingHook.status === 200 && pingHook.json?.received === true, `${pingHook.status} ${pingHook.text.slice(0, 200)}`);
+          const alreadyDelivered = await sendWebhook(
+            JSON.stringify({
+              event: "transaction.success",
+              data: { id: successTxId, checkout_session: successSessionId, status: "SUCCESS" },
+            }),
+          );
+          check("Webhook transaction.success déjà livré : ignoré", alreadyDelivered.status === 200 && alreadyDelivered.json?.alreadyDelivered === true, `${alreadyDelivered.status} ${alreadyDelivered.text.slice(0, 200)}`);
+          const unknownHook = await sendWebhook(JSON.stringify({ event: "transaction.success", data: { id: "unknown-payment-id" } }));
+          check("Webhook paiement inconnu ignoré (200)", unknownHook.status === 200 && unknownHook.json?.ignored === true, `${unknownHook.status} ${unknownHook.text.slice(0, 200)}`);
+
+          console.log("\n--- Sessions annulée / en attente ---");
+          const checkoutFailed = await request("/api/billing/checkout", {
+            method: "POST",
+            body: { plan: "business", period: "annual", phone: "+237 677 12 34 51" },
+          });
+          const failedRows = await sql.query(
+            "SELECT id, amount, currency, status FROM billing_intents WHERE user_id = $1 ORDER BY id DESC LIMIT 1",
+            [testUserId],
+          );
+          const failedIntent = failedRows[0];
+          check("Montant annuel business 599000.00 XAF", failedIntent?.amount === "599000.00" && failedIntent?.currency === "XAF", JSON.stringify(failedIntent));
+          check(
+            "Session checkout business annuel créée",
+            checkoutFailed.status === 201 && Boolean(checkoutFailed.json?.paymentId) && Boolean(checkoutFailed.json?.checkoutUrl),
+            `${checkoutFailed.status} ${checkoutFailed.text.slice(0, 250)}`,
+          );
+          const failedIntentId = checkoutFailed.json?.intentId ?? null;
+          const failedSessionId = checkoutFailed.json?.sessionId ?? checkoutFailed.json?.paymentId ?? null;
+          if (failedIntentId && failedSessionId && apiKey.startsWith("sk_test_")) {
+            const cancelRes = await fetch(`${sandboxBase}/checkout-sessions/${encodeURIComponent(failedSessionId)}/cancel/`, {
+              method: "POST",
+              headers: { ...sandboxAuthHeaders, "Content-Type": "application/json" },
+              body: "{}",
+            });
+            check("Session annulée côté SasPay sandbox", cancelRes.ok, cancelRes.status);
+            const failedVerify = await request(`/api/billing/payments/${failedIntentId}`);
+            check(
+              "Session annulée : paiement CANCELLED non activé",
+              failedVerify.status === 200 && failedVerify.json?.status === "CANCELLED",
+              `${failedVerify.status} ${failedVerify.text.slice(0, 200)}`,
+            );
+          }
+          const afterFailed = await getBilling();
+          check("Abonnement Solo conservé après annulation", afterFailed.json?.billing?.subscription?.plan === "solo" && afterFailed.json?.billing?.subscription?.active === true);
+
+          if (failedIntentId) {
+            const retryRes = await request(`/api/billing/payments/${failedIntentId}/retry`, { method: "POST" });
+            check(
+              "Relance : nouvelle session checkout créée",
+              retryRes.status === 200 &&
+                retryRes.json?.status === "PENDING" &&
+                Boolean(retryRes.json?.checkoutUrl) &&
+                retryRes.json?.paymentId !== failedSessionId,
+              `${retryRes.status} ${retryRes.text.slice(0, 250)}`,
+            );
+            if (retryRes.json?.paymentId) {
+              const retryRows = await sql.query("SELECT saspay_payment_id, status, metadata FROM billing_intents WHERE id = $1", [failedIntentId]);
+              const rm = typeof retryRows[0]?.metadata === "string" ? JSON.parse(retryRows[0].metadata) : retryRows[0]?.metadata;
+              check(
+                "Intention mise à jour avec la nouvelle session",
+                retryRows[0]?.status === "PENDING" &&
+                  retryRows[0]?.saspay_payment_id === retryRes.json.paymentId &&
+                  rm?.session_id === retryRes.json.paymentId,
+                JSON.stringify({ s: retryRows[0]?.status, pay: retryRows[0]?.saspay_payment_id, meta: rm }),
+              );
+            }
+          }
+
+          const checkoutPending = await request("/api/billing/checkout", {
+            method: "POST",
+            body: { plan: "pro", period: "monthly", phone: "+237 677 12 34 59" },
+          });
+          check(
+            "Session checkout pro en attente créée",
+            checkoutPending.status === 201 &&
+              Boolean(checkoutPending.json?.paymentId) &&
+              typeof checkoutPending.json?.checkoutUrl === "string" &&
+              /^https:\/\//.test(checkoutPending.json.checkoutUrl),
+            `${checkoutPending.status} ${checkoutPending.text.slice(0, 250)}`,
+          );
+          const pendingIntentId = checkoutPending.json?.intentId ?? null;
+          const pendingPaymentId = checkoutPending.json?.sessionId ?? checkoutPending.json?.paymentId ?? null;
+          if (pendingIntentId && pendingPaymentId) {
+            const pendingRows = await sql.query("SELECT amount FROM billing_intents WHERE id = $1", [pendingIntentId]);
+            check("Montant pro mensuel 24900.00", pendingRows[0]?.amount === "24900.00", pendingRows[0]?.amount);
+            const pendingVerify = await request(`/api/billing/payments/${pendingIntentId}`);
+            check("Session en attente : paiement PENDING non activé", pendingVerify.status === 200 && pendingVerify.json?.status === "PENDING" && pendingVerify.json?.activated !== true, `${pendingVerify.status} ${pendingVerify.text.slice(0, 200)}`);
+            check("checkoutUrl renvoyé pour reprendre le paiement", typeof pendingVerify.json?.checkoutUrl === "string" && /^https:\/\//.test(pendingVerify.json.checkoutUrl), pendingVerify.json?.checkoutUrl);
+            const pendingBilling = await getBilling();
+            check("Offre Solo toujours active pendant l'attente", pendingBilling.json?.billing?.subscription?.plan === "solo");
+
+            if (apiKey.startsWith("sk_test_")) {
+              // Transaction sandbox qui reste PENDING (numéro finissant par 9).
+              const simPending = await sandboxSoftpay("+237677123459", "24900.00");
+              const pendingTxId = simPending.data?.id ?? null;
+              check(
+                "SasPay sandbox : transaction PENDING créée",
+                (simPending.status === 200 || simPending.status === 201) && Boolean(pendingTxId),
+                `${simPending.status} ${JSON.stringify(simPending.data)?.slice(0, 200)}`,
+              );
+              if (pendingTxId) {
+                const forged = await sendWebhook(
+                  JSON.stringify({
+                    event: "transaction.success",
+                    data: { id: pendingTxId, checkout_session: pendingPaymentId, status: "SUCCESS" },
+                  }),
+                );
+                check(
+                  "Webhook success non confirmé : re-vérification sans activation",
+                  forged.status === 200 && forged.json?.activated === false && forged.json?.verifiedStatus !== "SUCCESS",
+                  `${forged.status} ${forged.text.slice(0, 200)}`,
+                );
+                const intentAfterHook = await sql.query("SELECT status FROM billing_intents WHERE id = $1", [pendingIntentId]);
+                check("Webhook non confirmé : intention non marquée SUCCESS", intentAfterHook[0]?.status !== "SUCCESS", intentAfterHook[0]?.status);
+                check("Webhook non confirmé : offre inchangée", (await getBilling()).json?.billing?.subscription?.plan === "solo");
+
+                const failedHook = await sendWebhook(
+                  JSON.stringify({
+                    event: "transaction.failed",
+                    data: { id: pendingTxId, checkout_session: pendingPaymentId, status: "FAILED" },
+                  }),
+                  { event: "transaction.failed" },
+                );
+                check("Webhook transaction.failed checkout accepté", failedHook.status === 200 && failedHook.json?.ok === true, `${failedHook.status} ${failedHook.text.slice(0, 200)}`);
+                const intentFailedRows = await sql.query("SELECT status FROM billing_intents WHERE id = $1", [pendingIntentId]);
+                check("Webhook failed : intention marquée FAILED", intentFailedRows[0]?.status === "FAILED", intentFailedRows[0]?.status);
+              }
+            }
+          }
+
+          console.log("\n--- Accès Pro et expiration ---");
+          await sql.query("UPDATE subscriptions SET plan = 'pro' WHERE user_id = $1", [testUserId]);
+          const proBilling = await getBilling();
+          check("Plan Pro : WhatsApp activé", proBilling.json?.billing?.limits?.whatsappEnabled === true && proBilling.json?.billing?.subscription?.plan === "pro", JSON.stringify(proBilling.json?.billing?.limits));
+          const waPro = await request("/api/whatsapp/status");
+          check("Statut WhatsApp accessible en Pro", waPro.status === 200, `${waPro.status} ${waPro.text.slice(0, 200)}`);
+
+          await sql.query("UPDATE subscriptions SET current_period_end = now() - interval '1 hour' WHERE user_id = $1", [testUserId]);
+          const expiredBilling = await getBilling();
+          check("Abonnement expiré détecté", expiredBilling.json?.billing?.subscription?.active === false && expiredBilling.json?.billing?.subscription?.status === "expired", JSON.stringify(expiredBilling.json?.billing?.subscription));
+          const expiredAction = await request("/api/prospects", {
+            method: "POST",
+            body: { name: "Bloqué après expiration", sector: "", city: "", email: `expire-${suffix}@example.com`, phone: "", source: "", rating: null, status: "Nouveau" },
+          });
+          check("Action bloquée après expiration (402 subscription_required)", expiredAction.status === 402 && expiredAction.json?.code === "subscription_required", `${expiredAction.status} ${expiredAction.text.slice(0, 200)}`);
+        }
       }
-      check("SasPay sandbox : montant demandé 9900.00 XAF", v?.requested_amount === "9900.00" && v?.currency === "XAF", `${v?.requested_amount} ${v?.currency}`);
     }
-
-    const verifyPay = await request(`/api/billing/payments/${successIntentId}`);
-    const b1 = verifyPay.json?.billing;
-    check("Vérification paiement : SUCCESS et activation", verifyPay.status === 200 && verifyPay.json?.status === "SUCCESS" && verifyPay.json?.activated === true, `${verifyPay.status} ${verifyPay.text.slice(0, 250)}`);
-    check("Offre Solo activée", b1?.subscription?.plan === "solo" && b1?.subscription?.active === true && b1?.subscription?.isTrial === false && b1?.subscription?.billingPeriod === "monthly", JSON.stringify(b1?.subscription));
-    check("Quotas Solo appliqués", b1?.limits?.prospects === 500 && b1?.limits?.drafts === 150 && b1?.limits?.enrichments === 30 && b1?.limits?.apifyRuns === 10 && b1?.limits?.j360Searches === 100 && b1?.limits?.j360MaxPages === 5 && b1?.limits?.aiCredits === 250 && b1?.limits?.whatsappEnabled === false, JSON.stringify(b1?.limits));
-    const periodEnd1 = b1?.subscription?.periodEnd;
-    const verifyAgain = await request(`/api/billing/payments/${successIntentId}`);
-    check("Activation idempotente (période inchangée)", verifyAgain.json?.billing?.subscription?.periodEnd === periodEnd1, `${periodEnd1} vs ${verifyAgain.json?.billing?.subscription?.periodEnd}`);
-    const subCount = await sql.query("SELECT count(*)::int AS count FROM subscriptions WHERE user_id = $1", [testUserId]);
-    check("Une seule ligne d'abonnement", Number(subCount[0]?.count) === 1, subCount[0]?.count);
-
-    const retrySuccess = await request(`/api/billing/payments/${successIntentId}/retry`, { method: "POST" });
-    check("Relance d'un paiement déjà réussi refusée (409)", retrySuccess.status === 409 && retrySuccess.json?.code === "already_success", `${retrySuccess.status} ${retrySuccess.text.slice(0, 200)}`);
-
-    const waSolo = await request("/api/whatsapp/status");
-    check("WhatsApp toujours bloqué en Solo", waSolo.status === 403 && waSolo.json?.code === "feature_locked", `${waSolo.status} ${waSolo.text.slice(0, 200)}`);
-
-    // Quota brouillons du nouveau cycle Solo.
-    await setUsage(testUserId, { drafts: 150, ai_credits: 250 });
-    const soloBlocked = await request(`/api/billing/checkout`, {
-      method: "POST",
-      body: { plan: "solo", period: "monthly", network: "mtn_cm", phone: "12345" },
-    });
-    check("Requête invalide n'affecte pas l'abonnement", soloBlocked.status === 400 && (await getBilling()).json?.billing?.subscription?.plan === "solo");
-    if (prospectId) {
-      const soloGenBlocked = await request(`/api/prospects/${prospectId}/generate`, { method: "POST" });
-      check("Nouveau quota Solo appliqué aux brouillons (402)", soloGenBlocked.status === 402 && soloGenBlocked.json?.code === "quota_exceeded", `${soloGenBlocked.status} ${soloGenBlocked.text.slice(0, 200)}`);
-    }
-    await setUsage(testUserId, { drafts: 0, ai_credits: 0 });
-
-    console.log("\n--- Webhook SasPay signé ---");
-    const testBody = JSON.stringify({ event: "webhook.test", data: {} });
-    const noHeaders = await sendWebhook(testBody, { includeHeaders: false });
-    check("Webhook sans signature refusé (403)", noHeaders.status === 403 && noHeaders.json?.code === "missing_headers", `${noHeaders.status} ${noHeaders.text.slice(0, 200)}`);
-    const staleTs = String(Math.floor(Date.now() / 1000) - 400);
-    const stale = await sendWebhook(testBody, { timestamp: staleTs, signature: sign(testBody, staleTs) });
-    check("Webhook horodatage > 300 s refusé (403)", stale.status === 403 && stale.json?.code === "stale_timestamp", `${stale.status} ${stale.text.slice(0, 200)}`);
-    const badSig = await sendWebhook(testBody, { signature: "deadbeef" });
-    check("Webhook signature invalide refusée (403)", badSig.status === 403 && badSig.json?.code === "invalid_signature", `${badSig.status} ${badSig.text.slice(0, 200)}`);
-    const testHook = await sendWebhook(testBody, { event: "webhook.test" });
-    check("Webhook webhook.test accepté (200)", testHook.status === 200 && testHook.json?.received === true, `${testHook.status} ${testHook.text.slice(0, 200)}`);
-    const pingBody = JSON.stringify({ data: {}, event: "webhook.ping" });
-    const pingHook = await sendWebhook(pingBody, { event: "webhook.ping" });
-    check("Webhook webhook.ping (sonde dashboard) accepté (200)", pingHook.status === 200 && pingHook.json?.received === true, `${pingHook.status} ${pingHook.text.slice(0, 200)}`);
-    const alreadyDelivered = await sendWebhook(JSON.stringify({ event: "transaction.success", data: { id: successPaymentId, status: "SUCCESS" } }));
-    check("Webhook transaction.success déjà livré : ignoré", alreadyDelivered.status === 200 && alreadyDelivered.json?.alreadyDelivered === true, `${alreadyDelivered.status} ${alreadyDelivered.text.slice(0, 200)}`);
-    const unknownHook = await sendWebhook(JSON.stringify({ event: "transaction.success", data: { id: "unknown-payment-id" } }));
-    check("Webhook paiement inconnu ignoré (200)", unknownHook.status === 200 && unknownHook.json?.ignored === true, `${unknownHook.status} ${unknownHook.text.slice(0, 200)}`);
-
-    console.log("\n--- Paiements échoué / en attente ---");
-    const checkoutFailed = await request("/api/billing/checkout", {
-      method: "POST",
-      body: { plan: "business", period: "annual", network: "orange_cm", phone: "+237 677 12 34 51" },
-    });
-    const failedRows = await sql.query(
-      "SELECT id, amount, currency, status FROM billing_intents WHERE user_id = $1 ORDER BY id DESC LIMIT 1",
-      [testUserId],
-    );
-    const failedIntent = failedRows[0];
-    check("Montant annuel business 599000.00 XAF", failedIntent?.amount === "599000.00" && failedIntent?.currency === "XAF", JSON.stringify(failedIntent));
-    if (checkoutFailed.status === 201) {
-      check("Checkout business annuel créé", Boolean(checkoutFailed.json?.paymentId), checkoutFailed.text.slice(0, 250));
-      const failedIntentId = checkoutFailed.json?.intentId ?? null;
-      if (failedIntentId) {
-        const failedVerify = await request(`/api/billing/payments/${failedIntentId}`);
-        check("Paiement échoué non activé", failedVerify.status === 200 && failedVerify.json?.status === "FAILED", `${failedVerify.status} ${failedVerify.text.slice(0, 200)}`);
-      }
-    } else {
-      // En sandbox, le numéro se terminant par 1 échoue dès la création (422).
-      check("Échec simulé refusé proprement (422)", checkoutFailed.status === 422 && Boolean(checkoutFailed.json?.error), `${checkoutFailed.status} ${checkoutFailed.text.slice(0, 250)}`);
-      check("Intention d'échec marquée FAILED", failedIntent?.status === "FAILED", failedIntent?.status);
-    }
-    const afterFailed = await getBilling();
-    check("Abonnement Solo conservé après échec", afterFailed.json?.billing?.subscription?.plan === "solo" && afterFailed.json?.billing?.subscription?.active === true);
-
-    const checkoutPending = await request("/api/billing/checkout", {
-      method: "POST",
-      body: { plan: "pro", period: "monthly", network: "orange_cm", phone: "+237 677 12 34 59" },
-    });
-    check("Checkout pro en attente créé", checkoutPending.status === 201 && Boolean(checkoutPending.json?.paymentId), `${checkoutPending.status} ${checkoutPending.text.slice(0, 250)}`);
-    if (checkoutPending.json?.checkoutUrl) {
-      check("checkoutUrl est une URL valide", /^https:\/\//.test(checkoutPending.json.checkoutUrl), checkoutPending.json.checkoutUrl);
-    }
-    const pendingIntentId = checkoutPending.json?.intentId ?? null;
-    const pendingPaymentId = checkoutPending.json?.paymentId ?? null;
-    if (pendingIntentId && pendingPaymentId) {
-      const pendingRows = await sql.query("SELECT amount FROM billing_intents WHERE id = $1", [pendingIntentId]);
-      check("Montant pro mensuel 24900.00", pendingRows[0]?.amount === "24900.00", pendingRows[0]?.amount);
-      const pendingVerify = await request(`/api/billing/payments/${pendingIntentId}`);
-      check("Paiement en attente non activé", pendingVerify.status === 200 && pendingVerify.json?.status === "PENDING", `${pendingVerify.status} ${pendingVerify.text.slice(0, 200)}`);
-      const pendingBilling = await getBilling();
-      check("Offre Solo toujours active pendant l'attente", pendingBilling.json?.billing?.subscription?.plan === "solo");
-
-      const forged = await sendWebhook(JSON.stringify({ event: "transaction.success", data: { id: pendingPaymentId, status: "SUCCESS" } }));
-      check("Webhook success non confirmé : re-vérification PENDING", forged.status === 200 && forged.json?.activated === false && forged.json?.verifiedStatus === "PENDING", `${forged.status} ${forged.text.slice(0, 200)}`);
-      const intentAfterHook = await sql.query("SELECT status FROM billing_intents WHERE id = $1", [pendingIntentId]);
-      check("Webhook non confirmé : intention non marquée SUCCESS", intentAfterHook[0]?.status !== "SUCCESS", intentAfterHook[0]?.status);
-      check("Webhook non confirmé : offre inchangée", (await getBilling()).json?.billing?.subscription?.plan === "solo");
-
-      const failedHook = await sendWebhook(JSON.stringify({ event: "transaction.failed", data: { id: pendingPaymentId, status: "FAILED" } }), { event: "transaction.failed" });
-      check("Webhook transaction.failed accepté", failedHook.status === 200 && failedHook.json?.ok === true, `${failedHook.status} ${failedHook.text.slice(0, 200)}`);
-      const intentFailedRows = await sql.query("SELECT status FROM billing_intents WHERE id = $1", [pendingIntentId]);
-      check("Webhook failed : intention marquée FAILED", intentFailedRows[0]?.status === "FAILED", intentFailedRows[0]?.status);
-    }
-
-    console.log("\n--- Accès Pro et expiration ---");
-    await sql.query("UPDATE subscriptions SET plan = 'pro' WHERE user_id = $1", [testUserId]);
-    const proBilling = await getBilling();
-    check("Plan Pro : WhatsApp activé", proBilling.json?.billing?.limits?.whatsappEnabled === true && proBilling.json?.billing?.subscription?.plan === "pro", JSON.stringify(proBilling.json?.billing?.limits));
-    const waPro = await request("/api/whatsapp/status");
-    check("Statut WhatsApp accessible en Pro", waPro.status === 200, `${waPro.status} ${waPro.text.slice(0, 200)}`);
-
-    await sql.query("UPDATE subscriptions SET current_period_end = now() - interval '1 hour' WHERE user_id = $1", [testUserId]);
-    const expiredBilling = await getBilling();
-    check("Abonnement expiré détecté", expiredBilling.json?.billing?.subscription?.active === false && expiredBilling.json?.billing?.subscription?.status === "expired", JSON.stringify(expiredBilling.json?.billing?.subscription));
-    const expiredAction = await request("/api/prospects", {
-      method: "POST",
-      body: { name: "Bloqué après expiration", sector: "", city: "", email: `expire-${suffix}@example.com`, phone: "", source: "", rating: null, status: "Nouveau" },
-    });
-    check("Action bloquée après expiration (402 subscription_required)", expiredAction.status === 402 && expiredAction.json?.code === "subscription_required", `${expiredAction.status} ${expiredAction.text.slice(0, 200)}`);
   }
 }
 

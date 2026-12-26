@@ -218,6 +218,79 @@ export async function createSoftpayPayment(input: CreateSoftpayInput): Promise<S
   };
 }
 
+export type CheckoutSessionResult = {
+  id: string;
+  slug: string;
+  checkout_url: string;
+  status: string;
+};
+
+export type CreateCheckoutSessionInput = {
+  amount: string;
+  currency: string;
+  description: string;
+  country: string;
+  customer_email: string;
+  customer_name: string;
+  customer_phone?: string;
+  return_url: string;
+  metadata?: Record<string, unknown>;
+  fee_charge_mode: "ADD_ON" | "DEDUCTED";
+};
+
+/**
+ * Crée une session de paiement hébergée SasPay (page de paiement `checkout_url`).
+ * L'endpoint ne prend pas en charge Idempotency-Key : chaque appel crée une session distincte
+ * (sans débit tant qu'elle n'est pas payée).
+ */
+export async function createCheckoutSession(input: CreateCheckoutSessionInput): Promise<CheckoutSessionResult> {
+  if (!/^\d+\.\d{2}$/.test(input.amount)) {
+    throw new SasPayError("Montant de paiement invalide (format décimal requis).", 500, "invalid_amount");
+  }
+  const result = await sasPayRequest<Partial<CheckoutSessionResult>>("/checkout-sessions/", {
+    method: "POST",
+    body: input,
+  });
+  if (!result?.id || !result?.checkout_url) {
+    throw new SasPayError("SasPay n'a pas renvoyé de page de paiement.", 502, "missing_checkout_url");
+  }
+  return {
+    id: String(result.id),
+    slug: String(result.slug ?? ""),
+    checkout_url: String(result.checkout_url).trim(),
+    status: String(result.status ?? "PENDING").toUpperCase(),
+  };
+}
+
+export type CheckoutSessionStatus = {
+  id: string;
+  status: string;
+  transactionId: string | null;
+  transactionStatus: string | null;
+  transactionReference: string | null;
+};
+
+/** Statut réel d'une session de checkout (revérifié côté gateway par SasPay). */
+export async function getCheckoutSessionStatus(sessionId: string): Promise<CheckoutSessionStatus> {
+  const result = await sasPayRequest<Record<string, unknown>>(
+    `/checkout-sessions/${encodeURIComponent(sessionId)}/status/`,
+    { method: "GET" },
+  );
+  const transactionId =
+    typeof result.transaction_id === "string" && result.transaction_id.trim()
+      ? result.transaction_id.trim()
+      : null;
+  return {
+    id: String(result.id ?? sessionId),
+    status: String(result.status ?? "PENDING").toUpperCase(),
+    transactionId,
+    transactionStatus:
+      typeof result.transaction_status === "string" ? result.transaction_status.toUpperCase() : null,
+    transactionReference:
+      typeof result.transaction_reference === "string" ? result.transaction_reference : null,
+  };
+}
+
 export type VerifiedPayment = {
   id: string;
   reference: string;

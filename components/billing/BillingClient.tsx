@@ -20,7 +20,6 @@ import { btnPrimary, btnSecondary, cardBase, inputBase, labelBase } from "@/lib/
 type PlanSlug = "trial" | "solo" | "pro" | "business";
 type PaidPlan = "solo" | "pro" | "business";
 type Period = "monthly" | "annual";
-type Network = "mtn_cm" | "orange_cm";
 
 type PlanLimits = {
   prospects: number;
@@ -83,11 +82,6 @@ type PendingPayment = {
 const PENDING_STORAGE_KEY = "afrilead_pending_payment_intent";
 
 const PLAN_ORDER: PaidPlan[] = ["solo", "pro", "business"];
-
-const NETWORKS: { value: Network; label: string; hint: string }[] = [
-  { value: "mtn_cm", label: "MTN MoMo", hint: "MTN Mobile Money Cameroun" },
-  { value: "orange_cm", label: "Orange Money", hint: "Orange Money Cameroun" },
-];
 
 function formatXaf(value: string | number): string {
   const n = typeof value === "number" ? value : Number(value);
@@ -252,7 +246,6 @@ export default function BillingClient() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedPlan, setSelectedPlan] = useState<PaidPlan>("solo");
   const [period, setPeriod] = useState<Period>("monthly");
-  const [network, setNetwork] = useState<Network>("mtn_cm");
   const [phone, setPhone] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -365,16 +358,12 @@ export default function BillingClient() {
     setFormError(null);
     setSuccessMessage(null);
     const trimmedPhone = phone.trim();
-    if (!trimmedPhone) {
-      setFormError("Saisissez votre numéro Mobile Money (ex. 6 XX XX XX XX).");
-      return;
-    }
     setSubmitting(true);
     try {
       const res = await fetch("/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan: selectedPlan, period, network, phone: trimmedPhone }),
+        body: JSON.stringify({ plan: selectedPlan, period, phone: trimmedPhone || undefined }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -424,6 +413,10 @@ export default function BillingClient() {
         checkoutUrl: json.checkoutUrl ?? null,
       };
       setPending(next);
+      window.localStorage.setItem(
+        PENDING_STORAGE_KEY,
+        JSON.stringify({ intentId: next.intentId, paymentId: next.paymentId }),
+      );
       if (next.checkoutUrl) window.location.assign(next.checkoutUrl);
     } catch {
       setFormError("Impossible de relancer le paiement pour le moment.");
@@ -475,7 +468,7 @@ export default function BillingClient() {
         icon={CreditCard}
         eyebrow="Abonnement & crédits"
         title="Votre offre AfriLead"
-        description="Paiement Mobile Money sécurisé par SasPay (MTN MoMo et Orange Money Cameroun). Aucun prélèvement automatique : chaque paiement ouvre une nouvelle période."
+        description="Paiement Mobile Money sécurisé par SasPay sur sa page de paiement hébergée (MTN MoMo et Orange Money Cameroun). Aucun prélèvement automatique : chaque paiement ouvre une nouvelle période."
         actions={
           <button type="button" onClick={() => void load()} className={btnSecondary}>
             <RefreshCw className="h-4 w-4" aria-hidden="true" />
@@ -608,46 +601,23 @@ export default function BillingClient() {
           id="paiement-title"
           icon={Smartphone}
           title="Payer avec Mobile Money"
-          description="Vous recevrez une demande de confirmation sur votre téléphone (MTN MoMo ou Orange Money). L'abonnement n'est activé qu'après confirmation réelle du paiement par SasPay."
+          description="Vous allez être redirigé vers la page de paiement sécurisée SasPay pour choisir votre opérateur (MTN MoMo ou Orange Money Cameroun) et confirmer le paiement. L'abonnement n'est activé qu'après vérification réelle du paiement par SasPay."
         />
 
         <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,340px)]">
           <div className="space-y-4">
-            <div>
-              <span className={labelBase}>Opérateur Mobile Money</span>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {NETWORKS.map((item) => (
-                  <button
-                    key={item.value}
-                    type="button"
-                    onClick={() => setNetwork(item.value)}
-                    className={cx(
-                      "flex items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm transition-all",
-                      network === item.value
-                        ? "bg-brand-50 text-brand-900 ring-2 ring-brand-500"
-                        : "bg-white text-slate-700 ring-1 ring-inset ring-slate-200 hover:bg-slate-50",
-                    )}
-                  >
-                    <span
-                      className={cx(
-                        "flex h-9 w-9 items-center justify-center rounded-xl",
-                        network === item.value ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-600",
-                      )}
-                    >
-                      <Wallet className="h-4 w-4" aria-hidden="true" />
-                    </span>
-                    <span>
-                      <span className="block font-semibold">{item.label}</span>
-                      <span className="block text-[11px] text-slate-500">{item.hint}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
+            <div className="flex items-start gap-3 rounded-xl bg-slate-50 px-3.5 py-3 text-xs leading-relaxed text-slate-600 ring-1 ring-inset ring-slate-200">
+              <Wallet className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
+              <span>
+                Sur la page SasPay, sélectionnez <strong>MTN MoMo</strong> ou <strong>Orange Money</strong>, saisissez
+                votre numéro puis validez la demande reçue sur votre téléphone. Vous serez ramené automatiquement ici
+                après le paiement.
+              </span>
             </div>
 
             <div>
               <label htmlFor="billing-phone" className={labelBase}>
-                Numéro Mobile Money
+                Numéro Mobile Money <span className="font-normal text-slate-400">(facultatif)</span>
               </label>
               <input
                 id="billing-phone"
@@ -661,7 +631,7 @@ export default function BillingClient() {
                 disabled={submitting}
               />
               <p className="mt-1.5 text-xs text-slate-500">
-                Utilisez le numéro du compte Mobile Money qui paiera l&apos;abonnement.
+                Si renseigné, ce numéro sera prérempli sur la page de paiement SasPay (vous pourrez le modifier).
               </p>
             </div>
 
@@ -689,10 +659,8 @@ export default function BillingClient() {
                 </dd>
               </div>
               <div className="flex justify-between gap-2">
-                <dt className="text-slate-600">Opérateur</dt>
-                <dd className="font-semibold text-slate-900">
-                  {NETWORKS.find((n) => n.value === network)?.label}
-                </dd>
+                <dt className="text-slate-600">Paiement</dt>
+                <dd className="font-semibold text-slate-900">Page sécurisée SasPay</dd>
               </div>
               <div className="flex justify-between gap-2 border-t border-slate-200 pt-2 text-base">
                 <dt className="font-semibold text-slate-900">Total à payer</dt>
@@ -719,7 +687,7 @@ export default function BillingClient() {
             </button>
             <p className="mt-3 flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-500">
               <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
-              Paiement traité par SasPay. Vérification du statut avant activation. Aucun prélèvement automatique.
+              Paiement traité sur la page sécurisée SasPay. Vérification du statut avant activation. Aucun prélèvement automatique.
             </p>
           </div>
         </div>
@@ -739,21 +707,38 @@ export default function BillingClient() {
                   </p>
                   <p className="mt-0.5 text-xs leading-relaxed text-amber-800">
                     {pending.status === "PENDING"
-                      ? "Validez la demande sur votre téléphone (code / notification Mobile Money). Cette page se met à jour automatiquement dès que SasPay confirme le paiement."
-                      : "Aucun accès n'a été activé. Vous pouvez relancer le paiement ou choisir un autre opérateur."}
+                      ? "Terminez le paiement sur la page sécurisée SasPay (choix MTN MoMo / Orange Money et confirmation sur votre téléphone). Cette page se met à jour automatiquement dès que SasPay confirme le paiement."
+                      : "Aucun accès n'a été activé. Vous pouvez relancer le paiement pour obtenir une nouvelle page de paiement SasPay."}
                   </p>
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
                 {pending.status === "PENDING" ? (
-                  <button
-                    type="button"
-                    onClick={() => void verifyPayment(pending.intentId)}
-                    className={btnSecondary}
-                  >
-                    <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                    Vérifier maintenant
-                  </button>
+                  <>
+                    {pending.checkoutUrl ? (
+                      <a href={pending.checkoutUrl} className={btnPrimary}>
+                        <CreditCard className="h-4 w-4" aria-hidden="true" />
+                        Ouvrir la page de paiement
+                      </a>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => void handleRetry()}
+                      disabled={submitting}
+                      className={btnSecondary}
+                    >
+                      <Smartphone className="h-4 w-4" aria-hidden="true" />
+                      Nouvelle session
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void verifyPayment(pending.intentId)}
+                      className={btnSecondary}
+                    >
+                      <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                      Vérifier maintenant
+                    </button>
+                  </>
                 ) : (
                   <button
                     type="button"

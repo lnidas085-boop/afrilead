@@ -108,7 +108,7 @@ node scripts/test-billing.mjs   # abonnements, quotas, SasPay sandbox, webhook s
 
 Le script `test-api.mjs` crée un compte jetable, vérifie l'isolation des données (0 prospect pour un nouveau compte), le CRUD profil/instructions/prospects/brouillons, le chat, la recherche, le statut IA, puis supprime ses données via l'API.
 
-Le script `test-billing.mjs` vérifie l'essai de 7 jours, le blocage WhatsApp, les quotas et réponses `402` (prospects, brouillons, enrichissements, chat, Apify, J360), le checkout sandbox SasPay (montants décimaux, téléphone `+237`, `fee_charge_mode: "DEDUCTED"`), l'activation idempotente après `GET /payments/{id}/verify/`, la signature/tolérance d'horodatage du webhook et les cas d'échec/attente. Il refuse de créer un paiement réel et supprime son compte de test à la fin.
+Le script `test-billing.mjs` vérifie l'essai de 7 jours, le blocage WhatsApp, les quotas et réponses `402` (prospects, brouillons, enrichissements, chat, Apify, J360), le checkout hébergé SasPay (session `checkout_url`, montants décimaux, téléphone `+237`, `fee_charge_mode: "DEDUCTED"`), l'activation idempotente après `GET /payments/{id}/verify/`, la signature/tolérance d'horodatage du webhook et les cas d'annulation/attente. Il refuse de créer un paiement réel et supprime son compte de test à la fin.
 
 ## Déploiement
 
@@ -146,7 +146,7 @@ Quand les identifiants Google seront disponibles :
 - Routes `/api/*` (hors `/api/auth/*`) protégées par session ; 401 si non connecté.
 - Aucune clé API n'est exposée dans les réponses : `/api/ai-status` ne renvoie que le fournisseur et le nom du modèle ; `/api/research/status` et `/api/whatsapp/status` n'indiquent que la présence des services.
 - Les secrets vivent uniquement dans `.env.local` (ignoré par Git) et dans Netlify.
-- Paiement SasPay : la clé API reste côté serveur ; le montant est envoyé en chaîne décimale ; `Idempotency-Key` est transmis sur la création et la relance ; l'abonnement n'est activé qu'après `GET /payments/{payment_id}/verify/` confirmé `SUCCESS` avec montant et devise identiques à l'intention. Le webhook vérifie la signature HMAC SHA-256 (`timestamp.body` brut), rejette les horodatages de plus de 300 secondes et revérifie toujours le paiement côté SasPay avant activation (traitement idempotent).
+- Paiement SasPay : la clé API reste côté serveur ; le montant est envoyé en chaîne décimale ; le paiement passe par une **session de checkout hébergée** SasPay (`POST /checkout-sessions/`, redirection vers `checkout_url`, retour sur `/abonnement`) suivie par polling (`GET /checkout-sessions/{id}/status/` puis `GET /payments/{payment_id}/verify/`). L'endpoint de session hébergée n'accepte pas `Idempotency-Key` (chaque appel crée une session distincte, sans débit tant qu'elle n'est pas payée) ; les appels softpay historiques conservent leur `Idempotency-Key`. L'abonnement n'est activé qu'après `GET /payments/{payment_id}/verify/` confirmé `SUCCESS` avec montant et devise identiques à l'intention. Le webhook vérifie la signature HMAC SHA-256 (`timestamp.body` brut), rejette les horodatages de plus de 300 secondes et revérifie toujours le paiement côté SasPay avant activation (traitement idempotent).
 - L'agent WhatsApp n'envoie jamais de réponse de secours rédigée par des règles locales si l'IA est indisponible : la conversation passe en « intervention humaine requise ».
 
 ## Structure utile

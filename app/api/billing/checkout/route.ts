@@ -7,7 +7,7 @@ import { getPlanAmount, PLANS } from "@/lib/billing";
 import { getUserContact } from "@/lib/billing-service";
 import { query } from "@/lib/db";
 import {
-  createSoftpayPayment,
+  createCheckoutSession,
   getAppUrl,
   isSasPayConfigured,
   normalizeCameroonPhone,
@@ -17,8 +17,10 @@ import {
 const checkoutSchema = z.object({
   plan: z.enum(["solo", "pro", "business"]),
   period: z.enum(["monthly", "annual"]),
-  network: z.enum(["mtn_cm", "orange_cm"]),
-  phone: z.string().trim().min(6, "Numéro de téléphone requis.").max(30, "Numéro trop long."),
+  // Le numéro est facultatif : il préremplit la page de paiement SasPay si fourni.
+  phone: z.string().trim().max(30, "Numéro trop long.").optional().default(""),
+  // Conservé pour compatibilité : le choix de l'opérateur se fait sur la page SasPay.
+  network: z.enum(["mtn_cm", "orange_cm"]).optional(),
 });
 
 export async function POST(request: Request) {
@@ -36,82 +38,89 @@ export async function POST(request: Request) {
     if (!body.ok) return jsonError("Requête invalide.");
     const parsed = checkoutSchema.safeParse(body.data);
     if (!parsed.success) return jsonError(firstIssue(parsed.error));
-    const { plan, period, network } = parsed.data;
-    const phone = normalizeCameroonPhone(parsed.data.phone);
-    if (!phone) {
-      return jsonError(
-        "Numéro camerounais invalide. Exemple : +237 6 XX XX XX XX ou 6 XX XX XX XX.",
-        400,
-      );
+    const { plan, period } = parsed.data;
+    let phone: string | null = null;
+    if (parsed.data.phone) {
+      phone = normalizeCameroonPhone(parsed.data.phone);
+      if (!phone) {
+        return jsonError(
+          "Numéro camerounais invalide. Exemple : +237 6 XX XX XX XX ou 6 XX XX XX XX.",
+          400,
+        );
+      }
     }
 
     const amount = getPlanAmount(plan, period === "annual");
     const contact = await getUserContact(userId);
     const idempotencyKey = randomUUID();
     const planName = PLANS[plan].name;
-    const description = `AfriLead ${planName} — ${period === "annual" ? "12 mois" : "30 jours"}`;
+    const periodLabel = period === "annual" ? "12 mois" : "30 jours";
+    const description = `AfriLead ${planName} — ${periodLabel}`;
 
     const inserted = await query<{ id: number | string }>(
       `INSERT INTO billing_intents
          (user_id, plan, billing_period, amount, currency, network, idempotency_key, status, metadata, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, 'XAF', $5, $6, 'CREATING', $7::jsonb, now(), now())
+       VALUES ($1, $2, $3, $4, 'XAF', NULL, $5, 'CREATING', $6::jsonb, now(), now())
        RETURNING id`,
       [
         userId,
         plan,
         period,
         amount,
-        network,
         idempotencyKey,
-        JSON.stringify({ phone, planName, period }),
+        JSON.stringify({ phone: phone ?? null, planName, period, flow: "checkout_session" }),
       ],
     );
     const intentId = Number(inserted[0]?.id);
     if (!Number.isSafeInteger(intentId)) throw new Error("Impossible de créer l'intention de paiement.");
 
     try {
-      const payment = await createSoftpayPayment({
+      const session = await createCheckoutSession({
         amount,
         currency: "XAF",
-        country: "CM",
-        network,
         description,
-        customer: {
-          email: contact.email,
-          first_name: contact.firstName,
-          last_name: contact.lastName,
-          phone,
-        },
+        country: "CM",
+        customer_email: contact.email,
+        customer_name: `${contact.firstName} ${contact.lastName}`.trim(),
+        ...(phone ? { customer_phone: phone } : {}),
+        return_url: `${getAppUrl()}/abonnement`,
         metadata: {
           intent_id: intentId,
           user_id: userId,
           plan,
           period,
+          flow: "checkout_session",
         },
         // Les frais SasPay sont déduits de notre part : le client paie exactement le prix affiché.
         fee_charge_mode: "DEDUCTED",
-        // Retour automatique sur la page Abonnement après un checkout hébergé (Orange Money, carte…).
-        return_url: `${getAppUrl()}/abonnement`,
-        idempotencyKey,
       });
 
-      const checkoutUrl = payment.checkout_url?.trim() || null;
-      const status = ["PENDING", "SUCCESS", "FAILED", "CANCELLED"].includes(payment.status.toUpperCase())
-        ? payment.status.toUpperCase()
-        : "PENDING";
+      // Une session fraîchement créée est toujours PENDING côté SasPay.
+      const status = "PENDING";
       await query(
         `UPDATE billing_intents
-            SET saspay_payment_id = $2, status = $3, checkout_url = $4, updated_at = now()
+            SET saspay_payment_id = $2,
+                status = $3,
+                checkout_url = $4,
+                metadata = metadata || $5::jsonb,
+                updated_at = now()
           WHERE id = $1`,
-        [intentId, payment.id, status, checkoutUrl],
+        [
+          intentId,
+          session.id,
+          status,
+          session.checkout_url,
+          JSON.stringify({ session_id: session.id }),
+        ],
       );
 
       return Response.json(
         {
           intentId,
-          paymentId: payment.id,
+          paymentId: session.id,
+          sessionId: session.id,
           status,
-          checkoutUrl,
+          checkoutUrl: session.checkout_url,
         },
         { status: 201 },
       );
