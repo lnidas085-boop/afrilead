@@ -51,22 +51,22 @@ function arenaConfig(): ProviderConfig | null {
 
 /**
  * Ordre des fournisseurs IA configurés côté serveur.
- * FreeModel est le fournisseur principal, Arena le secours automatique.
- * `AI_PROVIDER=arena` inverse l'ordre (Arena en premier).
+ * Arena est le fournisseur principal, FreeModel le secours automatique.
+ * `AI_PROVIDER=freemodel` inverse l'ordre (FreeModel en premier).
  */
 function providerChain(): ProviderConfig[] {
   const free = freemodelConfig();
   const arena = arenaConfig();
   const forced = (process.env.AI_PROVIDER ?? "").trim().toLowerCase();
-  if (forced === "arena") return [arena, free].filter((item): item is ProviderConfig => item !== null);
-  return [free, arena].filter((item): item is ProviderConfig => item !== null);
+  if (forced === "freemodel") return [free, arena].filter((item): item is ProviderConfig => item !== null);
+  return [arena, free].filter((item): item is ProviderConfig => item !== null);
 }
 
 /**
  * Détermine le fournisseur d'IA actif :
  * - AI_PROVIDER=demo → mode démo forcé (aucun appel IA) ;
- * - clé FreeModel présente → FreeModel (avec Arena en secours si configuré) ;
- * - sinon clé Arena → Arena ;
+ * - clé Arena présente → Arena (avec FreeModel en secours si configuré) ;
+ * - sinon clé FreeModel → FreeModel ;
  * - sinon mode démo.
  */
 export function getAiBackend(): AiBackend {
