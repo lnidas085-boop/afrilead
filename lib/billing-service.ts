@@ -1,6 +1,15 @@
 import { query, nowIso } from "./db";
 import { BillingError, PLANS, isPlanSlug, type PlanLimits, type PlanSlug } from "./billing";
-import { isWhatsAppAdminEmail } from "./whatsapp/access";
+import { isUnlimitedAccountEmail, isWhatsAppAdminEmail } from "./whatsapp/access";
+
+/** Vrai si le compte (par e-mail) est un compte sans aucun plafond ni décompte. */
+async function isUnlimitedUser(userId: string): Promise<boolean> {
+  const rows = await query<{ email: string | null }>(
+    "SELECT email FROM app_users WHERE id = $1 LIMIT 1",
+    [userId],
+  );
+  return isUnlimitedAccountEmail(rows[0]?.email);
+}
 
 export type SubscriptionRow = {
   id: number | string;
@@ -112,6 +121,7 @@ export function isSubscriptionActive(subscription: SubscriptionRow, now = new Da
 
 export async function assertActiveSubscription(userId: string): Promise<SubscriptionRow> {
   const subscription = await getOrCreateSubscription(userId);
+  if (await isUnlimitedUser(userId)) return subscription;
   if (!isSubscriptionActive(subscription)) {
     throw new BillingError(
       "Votre essai ou votre abonnement est terminé. Choisissez une offre dans « Abonnement » pour continuer.",
@@ -166,6 +176,8 @@ export type BillingSummary = {
   whatsappAccess: boolean;
   /** Vrai si le compte figure dans WHATSAPP_ADMIN_EMAILS (accès illimité aux deux fournisseurs). */
   whatsappAdmin: boolean;
+  /** Vrai si le compte n'a aucun plafond ni décompte (compte fondateur). */
+  unlimited: boolean;
 };
 
 export async function getBillingSummary(userId: string): Promise<BillingSummary> {
@@ -183,8 +195,10 @@ export async function getBillingSummary(userId: string): Promise<BillingSummary>
     "SELECT email FROM app_users WHERE id = $1 LIMIT 1",
     [userId],
   );
-  const whatsappAdmin = isWhatsAppAdminEmail(accountRows[0]?.email);
-  const whatsappAccess = whatsappAdmin || (active && plan.whatsappEnabled);
+  const accountEmail = accountRows[0]?.email;
+  const whatsappAdmin = isWhatsAppAdminEmail(accountEmail);
+  const unlimited = isUnlimitedAccountEmail(accountEmail);
+  const whatsappAccess = unlimited || whatsappAdmin || (active && plan.whatsappEnabled);
   const end = date(subscription.current_period_end);
   const periodDays = subscription.billing_period === "annual" ? 365 : plan.periodDays;
   // Plafonne pour absorber un léger décalage d'horloge entre la base et le serveur.
@@ -227,6 +241,7 @@ export async function getBillingSummary(userId: string): Promise<BillingSummary>
     periodEnd: period.end.toISOString(),
     whatsappAccess,
     whatsappAdmin,
+    unlimited,
   };
 }
 
@@ -240,6 +255,10 @@ export async function consumeCounters(
   const subscription = await assertActiveSubscription(userId);
   const plan = planOf(subscription);
   const period = currentUsagePeriod(subscription);
+  if (await isUnlimitedUser(userId)) {
+    // Compte illimité : aucun plafond et aucun décompte.
+    return { periodStart: period.start.toISOString(), periodEnd: period.end.toISOString() };
+  }
   await ensureUsageRow(userId, period.start, period.end);
 
   const entries = (Object.entries(deltas) as [CounterKey, number][]).filter(([, amount]) => amount > 0);
@@ -295,6 +314,7 @@ export async function refundCounters(
   periodStart: string,
   deltas: Partial<Record<CounterKey, number>>,
 ): Promise<void> {
+  if (await isUnlimitedUser(userId)) return;
   const entries = (Object.entries(deltas) as [CounterKey, number][]).filter(([, amount]) => amount > 0);
   if (entries.length === 0) return;
   const params: unknown[] = [userId, periodStart];
@@ -314,6 +334,7 @@ export async function refundCounters(
 /** Vérifie et réserve une place prospect avant tout ajout ou import. */
 export async function assertProspectCapacity(userId: string, additional = 1): Promise<void> {
   const subscription = await assertActiveSubscription(userId);
+  if (await isUnlimitedUser(userId)) return;
   const plan = planOf(subscription);
   const rows = await query<{ count: number | string }>(
     "SELECT count(*)::int AS count FROM prospects WHERE user_id = $1",
@@ -332,6 +353,7 @@ export async function assertProspectCapacity(userId: string, additional = 1): Pr
 /** Une recherche J360 = page 1 ; les pages suivantes sont plafonnées par l'offre sans recompter. */
 export async function assertJ360SearchAllowed(userId: string, page: number): Promise<ConsumedPeriod | null> {
   const subscription = await assertActiveSubscription(userId);
+  if (await isUnlimitedUser(userId)) return null;
   const plan = planOf(subscription);
   if (page > plan.j360MaxPages) {
     throw new BillingError(
@@ -353,8 +375,8 @@ export async function assertWhatsAppAccess(userId: string): Promise<void> {
     [userId],
   );
   const email = (accountRows[0]?.email ?? "").trim().toLowerCase();
-  if (isWhatsAppAdminEmail(email)) {
-    // Accès administrateur : sans condition d'abonnement ni liste blanche.
+  if (isWhatsAppAdminEmail(email) || isUnlimitedAccountEmail(email)) {
+    // Accès administrateur / compte illimité : sans condition d'abonnement ni liste blanche.
     return;
   }
   const subscription = await assertActiveSubscription(userId);

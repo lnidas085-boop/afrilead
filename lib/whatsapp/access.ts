@@ -4,6 +4,26 @@ import { WHATSAPP_PROVIDERS, type WhatsAppProvider } from "../types";
 /** E-mail admin par défaut : accès aux deux fournisseurs et sans condition d'offre. */
 export const DEFAULT_WHATSAPP_ADMIN_EMAILS = ["paolanguiamba12@gmail.com"];
 
+/**
+ * Comptes sans aucun plafond ni décompte (abonnement, quotas, crédits IA, prospects,
+ * recherches, plafonds WhatsApp). Uniquement le compte fondateur par défaut ;
+ * surchargeable côté serveur via UNLIMITED_ACCOUNT_EMAILS.
+ */
+export const DEFAULT_UNLIMITED_ACCOUNT_EMAILS = ["paolanguiamba12@gmail.com"];
+
+export function getUnlimitedAccountEmails(): string[] {
+  const configured = (process.env.UNLIMITED_ACCOUNT_EMAILS ?? "")
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+  return configured.length > 0 ? configured : DEFAULT_UNLIMITED_ACCOUNT_EMAILS;
+}
+
+export function isUnlimitedAccountEmail(emailInput: string | null | undefined): boolean {
+  const email = (emailInput ?? "").trim().toLowerCase();
+  return email.length > 0 && getUnlimitedAccountEmails().includes(email);
+}
+
 export function normalizeWhatsAppProvider(value: unknown): WhatsAppProvider | null {
   return typeof value === "string" && (WHATSAPP_PROVIDERS as readonly string[]).includes(value)
     ? (value as WhatsAppProvider)

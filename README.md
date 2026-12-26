@@ -83,6 +83,7 @@ Copiez `.env.example` en `.env.local` pour le développement local. En productio
 | `EVOLUTION_WEBHOOK_SECRET` | Secret long et aléatoire protégeant le webhook public `POST /api/whatsapp/evolution/webhook?secret=...` |
 | `WHATSAPP_CRON_SECRET` | Secret du cron de traitement WhatsApp (`POST /api/whatsapp/worker/cron`, en-tête `x-cron-secret` ou `?secret=`) |
 | `WHATSAPP_ADMIN_EMAILS` | E-mails administrateurs séparés par des virgules (défaut : `paolanguiamba12@gmail.com`) : accès WaaConnect + Evolution, sans abonnement ni plafonds |
+| `UNLIMITED_ACCOUNT_EMAILS` | E-mails sans aucun plafond ni décompte (défaut : `paolanguiamba12@gmail.com` uniquement) : abonnement, quotas, crédits IA, prospects, recherches, WhatsApp |
 | `WACONNECT_API_KEY` | Clé WaaConnect pour l'agent WhatsApp (accès administrateur uniquement) |
 | `SASPAY_API_KEY` | Clé API SasPay côté serveur : `sk_test_...` (sandbox) en développement, `sk_live_...` en production |
 | `SASPAY_WEBHOOK_SECRET` | Secret de signature du webhook SasPay (affiché une seule fois à la création dans le tableau de bord) |
@@ -138,7 +139,7 @@ Le script `test-billing.mjs` vérifie l'essai de 7 jours, le blocage WhatsApp (e
 1. Définissez dans Netlify `EVOLUTION_API_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_WEBHOOK_SECRET`, `WHATSAPP_CRON_SECRET`, `WHATSAPP_ADMIN_EMAILS` et `APP_URL=https://afrilead.netlify.app`, puis redéployez. Les secrets restent côté serveur.
 2. Le webhook public est `POST https://afrilead.netlify.app/api/whatsapp/evolution/webhook?secret=<EVOLUTION_WEBHOOK_SECRET>`. Chaque instance créée depuis `/whatsapp` configure automatiquement ce webhook (événements `MESSAGES_UPSERT` et `CONNECTION_UPDATE`) ; le secret est vérifié en temps constant.
 3. La tâche planifiée `netlify/functions/whatsapp-worker.mjs` appelle toutes les minutes `POST https://afrilead.netlify.app/api/whatsapp/worker/cron` avec l'en-tête `x-cron-secret: <WHATSAPP_CRON_SECRET>` pour traiter les réponses en attente (le webhook déclenche aussi un traitement immédiat après chaque message). En développement local, le worker intégré s'en charge automatiquement.
-4. Un compte non administrateur est toujours routé vers Evolution API (une instance `afrilead-<hash>` par utilisateur, QR code ou code de pairing). Les comptes administrateurs (`WHATSAPP_ADMIN_EMAILS`) choisissent leur fournisseur dans `/whatsapp` ; leurs sessions WaaConnect et Evolution sont stockées séparément, et ils ne sont soumis ni à l'abonnement ni aux plafonds quotidiens.
+4. Un compte non administrateur est toujours routé vers Evolution API (une instance `afrilead-<hash>` par utilisateur, QR code ou code de pairing). Les comptes administrateurs (`WHATSAPP_ADMIN_EMAILS`) choisissent leur fournisseur dans `/whatsapp` ; leurs sessions WaaConnect et Evolution sont stockées séparément, et ils ne sont soumis ni à l'abonnement ni aux plafonds quotidiens. Les comptes listés dans `UNLIMITED_ACCOUNT_EMAILS` (par défaut `paolanguiamba12@gmail.com` seul) n'ont aucun plafond ni décompte sur toute l'application : abonnement, prospects, crédits IA, brouillons, enrichissements, recherches Apify/J360, WhatsApp.
 5. Le compte admin doit exister dans `app_users` avec exactement l'e-mail configuré (par défaut `paolanguiamba12@gmail.com`).
 
 ### Données & administration

@@ -64,6 +64,9 @@ type BillingSummary = {
   };
   periodStart: string;
   periodEnd: string;
+  whatsappAccess?: boolean;
+  whatsappAdmin?: boolean;
+  unlimited?: boolean;
 };
 
 type BillingResponse = {
@@ -490,7 +493,11 @@ export default function BillingClient() {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-xl font-bold text-slate-900">{s.planName}</h2>
-              {s.active ? (
+              {billing.unlimited ? (
+                <Badge tone="emerald" icon={ShieldCheck}>
+                  Accès administrateur — illimité
+                </Badge>
+              ) : s.active ? (
                 <Badge tone={s.isTrial ? "amber" : "emerald"} icon={s.isTrial ? Clock : BadgeCheck}>
                   {s.isTrial ? `Essai — ${s.daysLeft} jour${s.daysLeft > 1 ? "s" : ""} restant${s.daysLeft > 1 ? "s" : ""}` : "Abonnement actif"}
                 </Badge>
@@ -501,42 +508,65 @@ export default function BillingClient() {
               )}
             </div>
             <p className="mt-1.5 text-sm text-slate-600">
-              {s.active
-                ? s.isTrial
-                  ? `Essai Découverte jusqu'au ${formatDate(s.trialEndsAt ?? s.periodEnd)}.`
-                  : `Période en cours jusqu'au ${formatDate(s.periodEnd)}${s.billingPeriod === "annual" ? " (paiement annuel, quotas par cycle de 30 jours)" : ""}.`
-                : "Votre période est terminée : choisissez une offre ci-dessous pour réactiver la prospection. Vos données restent conservées."}
+              {billing.unlimited
+                ? "Votre compte bénéficie d'un accès illimité : aucune expiration, aucun plafond et aucun décompte de crédits, sur l'ensemble de l'application (prospection, IA, recherches, appels d'offres et WhatsApp)."
+                : s.active
+                  ? s.isTrial
+                    ? `Essai Découverte jusqu'au ${formatDate(s.trialEndsAt ?? s.periodEnd)}.`
+                    : `Période en cours jusqu'au ${formatDate(s.periodEnd)}${s.billingPeriod === "annual" ? " (paiement annuel, quotas par cycle de 30 jours)" : ""}.`
+                  : "Votre période est terminée : choisissez une offre ci-dessous pour réactiver la prospection. Vos données restent conservées."}
             </p>
-            {!s.active ? (
+            {!s.active && !billing.unlimited ? (
               <p className="mt-2 text-xs font-semibold text-rose-700">
                 Les ajouts, l&apos;IA, les recherches et les enrichissements sont bloqués jusqu&apos;à l&apos;activation d&apos;une offre.
               </p>
             ) : null}
           </div>
-          <div className="rounded-xl bg-slate-50 px-4 py-3 text-xs text-slate-600 ring-1 ring-inset ring-slate-200">
-            <p className="font-semibold text-slate-800">Période de quotas</p>
-            <p className="mt-1">
-              {formatDate(billing.periodStart)} → {formatDate(billing.periodEnd)}
-            </p>
-            <p className="mt-1 text-[11px] text-slate-500">Réinitialisation automatique au prochain cycle.</p>
-          </div>
+          {billing.unlimited ? (
+            <div className="rounded-xl bg-emerald-50 px-4 py-3 text-xs text-emerald-800 ring-1 ring-inset ring-emerald-200">
+              <p className="font-semibold">Aucun plafond</p>
+              <p className="mt-1">Compteurs désactivés pour ce compte.</p>
+              <p className="mt-1 text-[11px] text-emerald-700">Prospects, crédits IA, recherches et WhatsApp illimités.</p>
+            </div>
+          ) : (
+            <div className="rounded-xl bg-slate-50 px-4 py-3 text-xs text-slate-600 ring-1 ring-inset ring-slate-200">
+              <p className="font-semibold text-slate-800">Période de quotas</p>
+              <p className="mt-1">
+                {formatDate(billing.periodStart)} → {formatDate(billing.periodEnd)}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500">Réinitialisation automatique au prochain cycle.</p>
+            </div>
+          )}
         </div>
 
-        <div className="mt-6 grid gap-x-8 gap-y-4 border-t border-slate-100 pt-5 sm:grid-cols-2 lg:grid-cols-3">
-          <UsageBar label="Prospects" used={billing.usage.prospects} limit={plan.prospects} />
-          <UsageBar label="Crédits IA" used={billing.usage.aiCredits} limit={plan.aiCredits} />
-          <UsageBar label="Brouillons IA" used={billing.usage.drafts} limit={plan.drafts} />
-          <UsageBar label="Enrichissements web" used={billing.usage.enrichments} limit={plan.enrichments} />
-          <UsageBar label="Recherches Apify" used={billing.usage.apifyRuns} limit={plan.apifyRuns} />
-          <UsageBar label="Recherches J360" used={billing.usage.j360Searches} limit={plan.j360Searches} />
-        </div>
-        <div className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-slate-500">
-          <span>• 1 brouillon = 1 crédit IA</span>
-          <span>• 1 message Nova = 1 crédit IA</span>
-          <span>• 1 enrichissement = 2 crédits IA</span>
-          <span>• Qualification IA = 1 crédit par candidat</span>
-          <span>• J360 : {plan.j360MaxPages} page(s) max par recherche</span>
-        </div>
+        {billing.unlimited ? (
+          <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-slate-100 pt-5 text-sm text-slate-600">
+            {["Prospects illimités", "Crédits IA illimités", "Brouillons & enrichissements illimités", "Recherches Apify & J360 illimitées", "Agent WhatsApp IA illimité"].map((item) => (
+              <span key={item} className="inline-flex items-center gap-1.5 font-medium text-emerald-800">
+                <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                {item}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <>
+            <div className="mt-6 grid gap-x-8 gap-y-4 border-t border-slate-100 pt-5 sm:grid-cols-2 lg:grid-cols-3">
+              <UsageBar label="Prospects" used={billing.usage.prospects} limit={plan.prospects} />
+              <UsageBar label="Crédits IA" used={billing.usage.aiCredits} limit={plan.aiCredits} />
+              <UsageBar label="Brouillons IA" used={billing.usage.drafts} limit={plan.drafts} />
+              <UsageBar label="Enrichissements web" used={billing.usage.enrichments} limit={plan.enrichments} />
+              <UsageBar label="Recherches Apify" used={billing.usage.apifyRuns} limit={plan.apifyRuns} />
+              <UsageBar label="Recherches J360" used={billing.usage.j360Searches} limit={plan.j360Searches} />
+            </div>
+            <div className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-slate-500">
+              <span>• 1 brouillon = 1 crédit IA</span>
+              <span>• 1 message Nova = 1 crédit IA</span>
+              <span>• 1 enrichissement = 2 crédits IA</span>
+              <span>• Qualification IA = 1 crédit par candidat</span>
+              <span>• J360 : {plan.j360MaxPages} page(s) max par recherche</span>
+            </div>
+          </>
+        )}
       </section>
 
       {/* Choix de l'offre */}
