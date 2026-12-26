@@ -1,4 +1,6 @@
 import { getAiBackend, AiError } from "../ai";
+import { BillingError } from "../billing";
+import { assertProspectCapacity, consumeCounters, refundCounters } from "../billing-service";
 import { getProfile, listProspects, createProspect } from "../repo";
 import {
   RESEARCH_SOURCE_LABELS,
@@ -318,6 +320,7 @@ export async function startResearchRun(userId: string, id: number): Promise<Rese
     ...buildActorInput(source, record.brief),
   }));
 
+  const consumed = await consumeCounters(userId, { apifyRuns: 1 });
   await clearResearchRunResults(userId, id);
   await replaceResearchSources(
     userId,
@@ -367,6 +370,7 @@ export async function startResearchRun(userId: string, id: number): Promise<Rese
   const failedCount = results.length - startedCount;
 
   if (startedCount === 0) {
+    await refundCounters(userId, consumed.periodStart, { apifyRuns: 1 });
     await updateResearchRunFields(userId, id, { status: "failed" });
     await addResearchMessageRow(
       userId,
@@ -776,7 +780,34 @@ async function runQualificationInBackground(userId: string, runId: number): Prom
       await finishResearchQualificationRow(userId, runId, "rules", null);
       return;
     }
-    const result = await qualifyCandidatesWithAi(candidates, record.brief);
+    let consumedPeriod: string | null = null;
+    try {
+      const consumed = await consumeCounters(userId, { aiCredits: candidates.length });
+      consumedPeriod = consumed.periodStart;
+    } catch (error) {
+      if (error instanceof BillingError) {
+        await finishResearchQualificationRow(
+          userId,
+          runId,
+          "rules",
+          "Qualification IA non effectuée : crédits IA insuffisants sur votre offre. Scores calculés par les règles locales.",
+        );
+        return;
+      }
+      throw error;
+    }
+    let result;
+    try {
+      result = await qualifyCandidatesWithAi(candidates, record.brief);
+    } catch (error) {
+      if (consumedPeriod) {
+        await refundCounters(userId, consumedPeriod, { aiCredits: candidates.length });
+      }
+      throw error;
+    }
+    if (result.scores.size === 0 && consumedPeriod) {
+      await refundCounters(userId, consumedPeriod, { aiCredits: candidates.length });
+    }
     for (const [candidateId, score] of result.scores) {
       await updateResearchCandidateScore(userId, candidateId, {
         score: score.score,
@@ -889,6 +920,10 @@ export async function importResearchCandidates(
 
   let imported = 0;
   let skipped = 0;
+  const toCreate: ResearchCandidate[] = [];
+  const pendingOwnerByKey = new Map<string, ResearchCandidate>();
+  const duplicateLinks: { candidateId: number; owner: ResearchCandidate }[] = [];
+
   for (const candidate of selected) {
     if (candidate.importedProspectId) {
       skipped += 1;
@@ -911,7 +946,25 @@ export async function importResearchCandidates(
       skipped += 1;
       continue;
     }
+    let owner: ResearchCandidate | undefined;
+    for (const key of keys) {
+      owner = pendingOwnerByKey.get(key);
+      if (owner) break;
+    }
+    if (owner) {
+      duplicateLinks.push({ candidateId: candidate.id, owner });
+      skipped += 1;
+      continue;
+    }
+    toCreate.push(candidate);
+    for (const key of keys) pendingOwnerByKey.set(key, candidate);
+  }
 
+  // Vérifie la capacité globale avant toute création pour ne jamais importer à moitié.
+  await assertProspectCapacity(userId, toCreate.length);
+
+  const createdIdByCandidateId = new Map<number, number>();
+  for (const candidate of toCreate) {
     const created = await createProspect(userId, {
       name: candidate.name,
       sector: candidate.sector,
@@ -927,8 +980,13 @@ export async function importResearchCandidates(
       description: candidate.description.slice(0, 2000),
     });
     registerProspect(created);
+    createdIdByCandidateId.set(candidate.id, created.id);
     await setResearchCandidateImported(userId, candidate.id, created.id);
     imported += 1;
+  }
+  for (const link of duplicateLinks) {
+    const createdId = createdIdByCandidateId.get(link.owner.id);
+    if (createdId) await setResearchCandidateExisting(userId, link.candidateId, createdId);
   }
 
   return { imported, skipped, run: await getResearchRunDetail(userId, runId) };

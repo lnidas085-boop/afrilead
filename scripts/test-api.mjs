@@ -92,7 +92,7 @@ async function main() {
   check("Instructions par défaut créées à la demande", instructions0.status === 200 && typeof instructions0.json?.content === "string", instructions0.text.slice(0, 200));
 
   const waStatus = await request("/api/whatsapp/status");
-  check("Statut WhatsApp OK (réglages par défaut)", waStatus.status === 200 && waStatus.json?.settings?.enabled === false, waStatus.text.slice(0, 200));
+  check("WhatsApp bloqué pendant l'essai gratuit (403 feature_locked)", waStatus.status === 403 && waStatus.json?.code === "feature_locked", waStatus.text.slice(0, 200));
 
   // 4. Profil + instructions.
   const profilePut = await request("/api/profile", {
@@ -215,6 +215,7 @@ main()
           "research_candidates", "research_sources", "research_runs", "whatsapp_messages",
           "whatsapp_jobs", "whatsapp_appointments", "whatsapp_alerts", "whatsapp_conversations",
           "whatsapp_settings", "profile", "instructions", "app_settings",
+          "subscriptions", "usage_counters", "billing_intents",
         ];
         for (const table of tables) {
           await sql.query(`DELETE FROM ${table} WHERE user_id = $1`, [testUserId]);

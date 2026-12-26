@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { requireUserId } from "@/lib/auth/current-user";
+import PlanBanner from "@/components/billing/PlanBanner";
 import { isOnboardingComplete } from "@/lib/repo";
 
 export const instant = false;
@@ -20,5 +21,10 @@ export default async function ProtectedLayout({ children }: { children: React.Re
   }
   if (!userId) redirect("/auth/sign-in");
   if (!(await isOnboardingComplete(userId))) redirect("/onboarding");
-  return <>{children}</>;
+  return (
+    <>
+      <PlanBanner />
+      {children}
+    </>
+  );
 }

@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { jsonError, serverError } from "@/lib/api";
 import { requireUserId } from "@/lib/auth/current-user";
+import { assertJ360SearchAllowed, refundCounters } from "@/lib/billing-service";
 import { BoampError, searchBoamp } from "@/lib/tenders/boamp";
 import { J360Error, searchJ360 } from "@/lib/tenders/j360";
 import { searchSocial, SocialTenderError } from "@/lib/tenders/social";
@@ -19,8 +20,11 @@ function parsePositiveInt(raw: string | null, fallback: number): number | null {
 export async function GET(request: Request) {
   await connection();
 
+  let consumedJ360: { periodStart: string } | null = null;
+  let queryUserId: string | null = null;
   try {
-    await requireUserId();
+    const userId = await requireUserId();
+    queryUserId = userId;
     const url = new URL(request.url);
     const domaine = (url.searchParams.get("domaine") ?? "").replace(/\s+/g, " ").trim();
     const ville = (url.searchParams.get("ville") ?? "").replace(/\s+/g, " ").trim();
@@ -47,6 +51,9 @@ export async function GET(request: Request) {
     if (limitParam === null) return jsonError("Nombre de résultats par page invalide.", 400);
     const limit = Math.min(MAX_LIMIT, limitParam);
 
+    if (pays === "Cameroun" || pays === "Afrique") {
+      consumedJ360 = await assertJ360SearchAllowed(userId, page);
+    }
     const result = pays === "France"
       ? await searchBoamp({ domaine, ville, page, limit })
       : pays === "Réseaux sociaux"
@@ -54,6 +61,9 @@ export async function GET(request: Request) {
         : await searchJ360({ domaine, ville, pays, page, limit });
     return Response.json(result);
   } catch (error) {
+    if (consumedJ360 && queryUserId) {
+      await refundCounters(queryUserId, consumedJ360.periodStart, { j360Searches: 1 }).catch(() => {});
+    }
     if (error instanceof BoampError || error instanceof J360Error || error instanceof SocialTenderError) {
       return jsonError(error.message, 502);
     }

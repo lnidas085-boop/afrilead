@@ -1,5 +1,6 @@
 import type { ZodError } from "zod";
 import { UnauthorizedError } from "./auth/current-user";
+import { BillingError } from "./billing";
 
 export function jsonError(message: string, status = 400, extra?: Record<string, unknown>) {
   return Response.json({ error: message, ...extra }, { status });
@@ -29,6 +30,9 @@ export function parseId(raw: string): number | null {
 export function serverError(error: unknown) {
   if (error instanceof UnauthorizedError) {
     return jsonError("Authentification requise. Connectez-vous pour continuer.", 401);
+  }
+  if (error instanceof BillingError) {
+    return jsonError(error.message, error.status, { code: error.code, upgradeRequired: true });
   }
   console.error("[api]", error);
   return jsonError("Erreur interne du serveur. Consultez le terminal pour plus de détails.", 500);

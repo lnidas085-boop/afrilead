@@ -1,4 +1,5 @@
 import { parseJsonValue, query, nowIso, toIso } from "./db";
+import { assertProspectCapacity } from "./billing-service";
 import { isValidEmail } from "./links";
 import { normalizePhone, phoneKey } from "./phone";
 import { resolveStatus, type ImportPayloadRow } from "./csv-import";
@@ -228,6 +229,7 @@ export async function createProspect(
   userId: string,
   input: ProspectInput & { description?: string },
 ): Promise<Prospect> {
+  await assertProspectCapacity(userId, 1);
   const now = nowIso();
   const rows = await query<ProspectRow>(
     `INSERT INTO prospects (user_id, name, sector, city, email, phone, source, rating, status, description, created_at, updated_at)
@@ -396,10 +398,29 @@ export async function importProspects(userId: string, rows: ImportPayloadRow[]):
     if (key) phoneKeys.add(key);
   }
 
-  const details: ImportRowResult[] = [];
-  let imported = 0;
+  type PendingOperation =
+    | { kind: "detail"; detail: ImportRowResult }
+    | {
+        kind: "insert";
+        emailKey: string;
+        phoneKey: string;
+        values: {
+          name: string;
+          sector: string;
+          city: string;
+          email: string;
+          phone: string;
+          source: string;
+          rating: number | null;
+          status: string;
+        };
+        detail: ImportRowResult;
+      };
+
+  const operations: PendingOperation[] = [];
   let duplicates = 0;
   let invalid = 0;
+  let insertCount = 0;
 
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -407,7 +428,7 @@ export async function importProspects(userId: string, rows: ImportPayloadRow[]):
     const name = (row.name ?? "").trim().slice(0, 200);
     if (!name) {
       invalid += 1;
-      details.push({ line, name: "", outcome: "invalid", message: "Nom manquant." });
+      operations.push({ kind: "detail", detail: { line, name: "", outcome: "invalid", message: "Nom manquant." } });
       continue;
     }
 
@@ -439,42 +460,75 @@ export async function importProspects(userId: string, rows: ImportPayloadRow[]):
     const pKey = phone ? phoneKey(phone, countryCode) : "";
     if ((emailKey && emailKeys.has(emailKey)) || (pKey && phoneKeys.has(pKey))) {
       duplicates += 1;
-      details.push({
-        line,
-        name,
-        outcome: "duplicate",
-        message: emailKey && emailKeys.has(emailKey) ? "Email déjà présent." : "Téléphone déjà présent.",
+      operations.push({
+        kind: "detail",
+        detail: {
+          line,
+          name,
+          outcome: "duplicate",
+          message: emailKey && emailKeys.has(emailKey) ? "Email déjà présent." : "Téléphone déjà présent.",
+        },
       });
       continue;
     }
 
+    if (emailKey) emailKeys.add(emailKey);
+    if (pKey) phoneKeys.add(pKey);
+    insertCount += 1;
+    operations.push({
+      kind: "insert",
+      emailKey,
+      phoneKey: pKey,
+      values: {
+        name,
+        sector: (row.sector ?? "").trim().slice(0, 200),
+        city: (row.city ?? "").trim().slice(0, 150),
+        email,
+        phone,
+        source: (row.source ?? "").trim().slice(0, 200),
+        rating,
+        status,
+      },
+      detail: {
+        line,
+        name,
+        outcome: "imported",
+        message: notes.length ? notes.join(" ") : undefined,
+      },
+    });
+  }
+
+  // Vérifie la capacité globale avant toute insertion pour ne jamais importer à moitié.
+  await assertProspectCapacity(userId, insertCount);
+
+  const details: ImportRowResult[] = [];
+  let imported = 0;
+  for (const operation of operations) {
+    if (operation.kind === "detail") {
+      details.push(operation.detail);
+      continue;
+    }
     const now = nowIso();
+    const values = operation.values;
     await query(
       `INSERT INTO prospects (user_id, name, sector, city, email, phone, source, rating, status, created_at, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
       [
         userId,
-        name,
-        (row.sector ?? "").trim().slice(0, 200),
-        (row.city ?? "").trim().slice(0, 150),
-        email,
-        phone,
-        (row.source ?? "").trim().slice(0, 200),
-        rating,
-        status,
+        values.name,
+        values.sector,
+        values.city,
+        values.email,
+        values.phone,
+        values.source,
+        values.rating,
+        values.status,
         now,
         now,
       ],
     );
     imported += 1;
-    if (emailKey) emailKeys.add(emailKey);
-    if (pKey) phoneKeys.add(pKey);
-    details.push({
-      line,
-      name,
-      outcome: "imported",
-      message: notes.length ? notes.join(" ") : undefined,
-    });
+    details.push(operation.detail);
   }
 
   return { imported, duplicates, invalid, details };

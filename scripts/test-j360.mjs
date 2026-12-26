@@ -211,7 +211,7 @@ main()
         const env = readFileSync(new URL("../.env.local", import.meta.url), "utf8");
         const match = env.match(/^DATABASE_URL\s*=\s*"?([^"\r\n]+)"?/m);
         const sql = neon(match[1].trim());
-        for (const table of ["drafts", "prospects", "profile", "instructions", "app_settings", "chat_messages", "chat_threads"]) {
+        for (const table of ["drafts", "prospects", "profile", "instructions", "app_settings", "chat_messages", "chat_threads", "subscriptions", "usage_counters", "billing_intents"]) {
           await sql.query(`DELETE FROM ${table} WHERE user_id = $1`, [testUserId]);
         }
         await sql.query("DELETE FROM app_users WHERE id = $1", [testUserId]);

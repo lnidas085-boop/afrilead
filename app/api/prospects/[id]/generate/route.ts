@@ -1,6 +1,7 @@
 import { jsonError, parseId, serverError } from "@/lib/api";
 import { AiError, generateDraft } from "@/lib/ai";
 import { requireUserId } from "@/lib/auth/current-user";
+import { consumeCounters, refundCounters } from "@/lib/billing-service";
 import { generateDemoDraft } from "@/lib/demo";
 import { getInstructions, getProfile, getProspect, saveDraft } from "@/lib/repo";
 
@@ -17,29 +18,35 @@ export async function POST(_request: Request, { params }: Context) {
     const profile = await getProfile(userId);
     const instructions = await getInstructions(userId);
 
+    const consumed = await consumeCounters(userId, { drafts: 1, aiCredits: 1 });
     let content: { subject: string; emailBody: string; whatsappMessage: string };
     let generatedBy: "ia" | "demo" = "demo";
     let notice: string | null = null;
 
     try {
-      const generated = await generateDraft(prospect, profile, instructions);
-      content = {
-        subject: generated.subject,
-        emailBody: generated.emailBody,
-        whatsappMessage: generated.whatsappMessage,
-      };
-      generatedBy = generated.generatedBy === "ia" ? "ia" : "demo";
-    } catch (error) {
-      if (!(error instanceof AiError)) throw error;
-      // Repli sur le gabarit local : le bouton produit toujours un brouillon exploitable,
-      // avec une explication claire lorsque l'IA n'a pas pu répondre.
-      content = generateDemoDraft(profile, instructions, prospect);
-      generatedBy = "demo";
-      notice = `L'IA n'a pas pu rédiger ce message : ${error.message} Un gabarit de secours a été généré à partir de votre profil et de cette fiche.`;
-    }
+      try {
+        const generated = await generateDraft(prospect, profile, instructions);
+        content = {
+          subject: generated.subject,
+          emailBody: generated.emailBody,
+          whatsappMessage: generated.whatsappMessage,
+        };
+        generatedBy = generated.generatedBy === "ia" ? "ia" : "demo";
+      } catch (error) {
+        if (!(error instanceof AiError)) throw error;
+        // Repli sur le gabarit local : le bouton produit toujours un brouillon exploitable,
+        // avec une explication claire lorsque l'IA n'a pas pu répondre.
+        content = generateDemoDraft(profile, instructions, prospect);
+        generatedBy = "demo";
+        notice = `L'IA n'a pas pu rédiger ce message : ${error.message} Un gabarit de secours a été généré à partir de votre profil et de cette fiche.`;
+      }
 
-    const draft = await saveDraft(userId, id, content, generatedBy);
-    return Response.json({ draft, mode: generatedBy, notice });
+      const draft = await saveDraft(userId, id, content, generatedBy);
+      return Response.json({ draft, mode: generatedBy, notice });
+    } catch (error) {
+      await refundCounters(userId, consumed.periodStart, { drafts: 1, aiCredits: 1 });
+      throw error;
+    }
   } catch (error) {
     return serverError(error);
   }

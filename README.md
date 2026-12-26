@@ -6,6 +6,7 @@ AfriLead est un **SaaS multi-utilisateurs hébergé dans le cloud** : chaque com
 - **Comptes** : inscription / connexion par e-mail et mot de passe via **Neon Auth** (Managed Better Auth), sessions sécurisées par cookies HttpOnly. Google OAuth peut être ajouté ensuite.
 - **Base de données** : **Neon PostgreSQL 17** (serverless, HTTP). Toutes les tables métier portent un `user_id` et chaque requête est filtrée par l'utilisateur connecté.
 - **IA** : **FreeModel** en fournisseur principal (`FREEMODEL_API_KEY`, modèle `deepseek-v4.1-flash-1017`) et **Arena** en secours automatique (`ARENA_API_KEY`, modèle `deepseek-v4p1-flash-1214`). Sans clé, l'application bascule en **mode démo** (gabarits locaux, badge « Mode démo »).
+- **Abonnement & paiements** : offres payantes avec quotas et crédits IA, essai Découverte de 7 jours, paiement **Mobile Money au Cameroun** (MTN MoMo / Orange Money) via **SasPay**.
 - **Aucune dépendance locale en production** : pas d'OpenCode, pas de SQLite, pas de fichiers sur disque. Les clés API restent **côté serveur** et ne sont jamais envoyées au navigateur.
 
 ## Fonctionnalités
@@ -19,6 +20,20 @@ AfriLead est un **SaaS multi-utilisateurs hébergé dans le cloud** : chaque com
 - **Recherche de prospects** (`/recherche`) : cadrage du brief, interrogation de **Google Maps, Web, Facebook et LinkedIn via Apify**, dédoublonnage, qualification, import manuel des candidats retenus.
 - **Agent WhatsApp autonome** (`/whatsapp`, via **WaaConnect**) : sélection de prospects, premier message, conversation, relances encadrées, détection des leads chauds et alertes sur le WhatsApp du responsable. Prise de rendez-vous désactivée par défaut.
 - **Appels d'offres** (`/appels-offres`) : recherche **BOAMP** (France), **Banque mondiale** et publications sociales, puis analyse du **PDF du dossier de consultation** avec checklist de préparation. Les champs absents sont affichés « Non trouvé ».
+- **Abonnement & crédits** (`/abonnement`) : suivi de l'offre et des quotas, choix mensuel/annuel, paiement Mobile Money SasPay, vérification du paiement avant activation, relance en cas d'échec. L'agent WhatsApp IA est réservé aux offres Pro et Business.
+
+## Abonnements, quotas et paiement Mobile Money
+
+Chaque compte démarre avec un **Essai Découverte de 7 jours** (une seule fois). Les paiements sont disponibles uniquement au **Cameroun** (XAF, réseaux `mtn_cm` et `orange_cm`). Il n'y a **aucun prélèvement automatique** : chaque paiement vérifié `SUCCESS` ouvre une nouvelle période. L'offre annuelle correspond à 10 mois payés pour 12, mais les quotas restent consommés par cycle de 30 jours.
+
+| Offre | Mensuel / 30 j | Annuel (12 mois) | Prospects | Brouillons | Enrichissements web | Recherches Apify | Recherches J360 (pages max) | Crédits IA / 30 j | WhatsApp IA |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Essai Découverte (7 j) | Gratuit | — | 30 | 15 | 20 | 3 | 10 (2) | 20 | Non |
+| Solo | 9 900 FCFA | 99 000 FCFA | 500 | 150 | 30 | 10 | 100 (5) | 250 | Non |
+| Pro | 24 900 FCFA | 249 000 FCFA | 2 500 | 600 | 150 | 50 | 300 (10) | 1 000 | Oui |
+| Business | 59 900 FCFA | 599 000 FCFA | 10 000 | 2 000 | 500 | 200 | 1 000 (20) | 3 000 | Oui |
+
+Consommation des **crédits IA** : 1 brouillon = 1 crédit, 1 message Nova = 1 crédit, 1 enrichissement web = 2 crédits (1 enrichissement), qualification IA d'une recherche Apify = 1 crédit par candidat. Une recherche J360 compte 1 unité (page 1) et les pages suivantes sont plafonnées par l'offre sans recompter. Les frais SasPay sont à la charge d'AfriLead (`fee_charge_mode: "DEDUCTED"`) : le client paie exactement le prix affiché.
 
 ## Architecture
 
@@ -31,6 +46,7 @@ AfriLead est un **SaaS multi-utilisateurs hébergé dans le cloud** : chaque com
 | IA | FreeModel (principal) + Arena (secours), API compatible OpenAI |
 | Recherche | Apify (acteurs Google Maps / Web / Facebook / LinkedIn) |
 | WhatsApp | WaaConnect (service cloud) |
+| Paiements | SasPay Mobile Money (Cameroun : MTN MoMo / Orange Money) |
 | CI / code | GitHub `lnidas085-boop/afrilead` |
 
 ### Isolation des données
@@ -63,6 +79,9 @@ Copiez `.env.example` en `.env.local` pour le développement local. En productio
 | `J360_EMAIL` | E-mail du compte J360 utilisé côté serveur pour la recherche d'appels d'offres (Cameroun et Afrique) |
 | `J360_PASSWORD` | Mot de passe du compte J360 (usage serveur uniquement, jamais exposé au navigateur) |
 | `WACONNECT_API_KEY` | Clé WaaConnect pour l'agent WhatsApp |
+| `SASPAY_API_KEY` | Clé API SasPay côté serveur : `sk_test_...` (sandbox) en développement, `sk_live_...` en production |
+| `SASPAY_WEBHOOK_SECRET` | Secret de signature du webhook SasPay (affiché une seule fois à la création dans le tableau de bord) |
+| `APP_URL` | URL publique de l'application, sans `/` final (défaut : `https://afrilead.netlify.app`) ; utilisée pour `return_url` du checkout |
 
 Le modèle IA est configuré **côté serveur** : l'interface affiche le fournisseur et le modèle actifs (bouton « Modèle ») mais ne permet pas d'en choisir d'autres. Pour changer de modèle, modifiez `FREEMODEL_MODEL` / `ARENA_MODEL` puis redéployez.
 
@@ -84,9 +103,12 @@ Ouvrez <http://localhost:3000>. Sans clés IA, tout fonctionne en mode démo. Sa
 npx tsc --noEmit   # typage
 npm run build      # build production
 node scripts/test-api.mjs   # test de bout en bout (serveur dev sur http://localhost:3100)
+node scripts/test-billing.mjs   # abonnements, quotas, SasPay sandbox, webhook signé
 ```
 
-Le script de test crée un compte jetable, vérifie l'isolation des données (0 prospect pour un nouveau compte), le CRUD profil/instructions/prospects/brouillons, le chat, la recherche, le statut IA, puis supprime ses données via l'API.
+Le script `test-api.mjs` crée un compte jetable, vérifie l'isolation des données (0 prospect pour un nouveau compte), le CRUD profil/instructions/prospects/brouillons, le chat, la recherche, le statut IA, puis supprime ses données via l'API.
+
+Le script `test-billing.mjs` vérifie l'essai de 7 jours, le blocage WhatsApp, les quotas et réponses `402` (prospects, brouillons, enrichissements, chat, Apify, J360), le checkout sandbox SasPay (montants décimaux, téléphone `+237`, `fee_charge_mode: "DEDUCTED"`), l'activation idempotente après `GET /payments/{id}/verify/`, la signature/tolérance d'horodatage du webhook et les cas d'échec/attente. Il refuse de créer un paiement réel et supprime son compte de test à la fin.
 
 ## Déploiement
 
@@ -98,6 +120,13 @@ Le script de test crée un compte jetable, vérifie l'isolation des données (0 
    npx -y neon@latest neon-auth domain add https://afrilead.netlify.app
    ```
 5. Redéployez après modification des variables.
+
+### SasPay (production)
+
+1. Dans le tableau de bord SasPay, activez l'option **« Autoriser le choix du mode de frais par l'API »** (`ALLOW_CLIENT_OVERRIDE`, Paramètres → Frais) ou définissez le mode de frais par défaut sur `DEDUCTED`, sinon SasPay ignore `fee_charge_mode: "DEDUCTED"` et ajoute les frais au montant débité au client.
+2. Créez un webhook pointant vers `https://afrilead.netlify.app/api/billing/webhook`, abonnez-le aux événements `transaction.success`, `transaction.failed`, `transaction.cancelled` et `webhook.test`.
+3. Copiez le `signing_secret` affiché à la création (il n'est plus jamais réaffiché) dans la variable Netlify `SASPAY_WEBHOOK_SECRET`.
+4. Ajoutez `SASPAY_API_KEY` avec la clé **live** `sk_live_...` et `APP_URL=https://afrilead.netlify.app` dans Netlify, puis redéployez. Ne mettez jamais une clé `sk_test_...` en production.
 
 ### Données & administration
 
@@ -117,6 +146,7 @@ Quand les identifiants Google seront disponibles :
 - Routes `/api/*` (hors `/api/auth/*`) protégées par session ; 401 si non connecté.
 - Aucune clé API n'est exposée dans les réponses : `/api/ai-status` ne renvoie que le fournisseur et le nom du modèle ; `/api/research/status` et `/api/whatsapp/status` n'indiquent que la présence des services.
 - Les secrets vivent uniquement dans `.env.local` (ignoré par Git) et dans Netlify.
+- Paiement SasPay : la clé API reste côté serveur ; le montant est envoyé en chaîne décimale ; `Idempotency-Key` est transmis sur la création et la relance ; l'abonnement n'est activé qu'après `GET /payments/{payment_id}/verify/` confirmé `SUCCESS` avec montant et devise identiques à l'intention. Le webhook vérifie la signature HMAC SHA-256 (`timestamp.body` brut), rejette les horodatages de plus de 300 secondes et revérifie toujours le paiement côté SasPay avant activation (traitement idempotent).
 - L'agent WhatsApp n'envoie jamais de réponse de secours rédigée par des règles locales si l'IA est indisponible : la conversation passe en « intervention humaine requise ».
 
 ## Structure utile
@@ -125,10 +155,15 @@ Quand les identifiants Google seront disponibles :
 app/                      pages et routes API
   api/auth/[...path]/     handler Neon Auth
   api/prospects|chat|research|whatsapp|tenders|profile|instructions|ai|ai-status
+  api/billing/            abonnement, checkout, vérification, relance, webhook SasPay
   auth/sign-in|sign-up/   pages de connexion / inscription
-components/               interface (Nav, chat, prospects, whatsapp, tenders…)
+  (app)/abonnement/       page offres, quotas et paiement
+components/               interface (Nav, chat, prospects, whatsapp, tenders, billing…)
 lib/
   ai.ts                   FreeModel + Arena (fallback) et mode démo
+  billing.ts              offres, prix et quotas
+  billing-service.ts      abonnement, cycles, compteurs, activation paiement
+  saspay.ts               client serveur SasPay + vérification webhook
   auth/                   serveur Neon Auth, client, utilisateur courant
   db.ts                   client Neon + helpers
   repo.ts                 dépôts PostgreSQL (profil, prospects, brouillons, chat…)

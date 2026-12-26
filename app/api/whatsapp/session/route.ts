@@ -1,5 +1,6 @@
 import { readJson } from "@/lib/api";
 import { requireUserId } from "@/lib/auth/current-user";
+import { assertWhatsAppAccess } from "@/lib/billing-service";
 import { whatsappError } from "@/lib/whatsapp/http";
 import {
   createWhatsAppSession,
@@ -10,6 +11,7 @@ import {
 export async function POST(request: Request) {
   try {
     const userId = await requireUserId();
+    await assertWhatsAppAccess(userId);
     const body = await readJson(request);
     const data =
       body.ok && body.data && typeof body.data === "object" && !Array.isArray(body.data)
@@ -30,6 +32,7 @@ export async function POST(request: Request) {
 export async function DELETE() {
   try {
     const userId = await requireUserId();
+    await assertWhatsAppAccess(userId);
     await deleteWhatsAppSession(userId);
     return Response.json({ ok: true });
   } catch (error) {

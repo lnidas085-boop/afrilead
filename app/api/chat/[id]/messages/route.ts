@@ -1,5 +1,7 @@
 import { jsonError, parseId, readJson, serverError } from "@/lib/api";
 import { requireUserId } from "@/lib/auth/current-user";
+import { BillingError } from "@/lib/billing";
+import { consumeCounters, refundCounters } from "@/lib/billing-service";
 import { deriveThreadTitle, generateChatReply, MAX_CHAT_MESSAGE_CHARS } from "@/lib/chat";
 import {
   addChatMessage,
@@ -37,6 +39,7 @@ export async function POST(request: Request, { params }: Context) {
     }
 
     const previous = await listChatMessages(userId, id);
+    const consumed = await consumeCounters(userId, { aiCredits: 1 });
     const userMessage = await addChatMessage(userId, id, "user", content);
 
     let reply;
@@ -49,6 +52,10 @@ export async function POST(request: Request, { params }: Context) {
         })),
       });
     } catch (error) {
+      await refundCounters(userId, consumed.periodStart, { aiCredits: 1 });
+      if (error instanceof BillingError) {
+        return jsonError(error.message, error.status, { code: error.code, upgradeRequired: true });
+      }
       // Le message de l'utilisateur reste enregistré ; on signale l'échec proprement.
       console.error("[chat] génération de la réponse", error);
       return jsonError(

@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { jsonError, parseId, serverError } from "@/lib/api";
 import { requireUserId } from "@/lib/auth/current-user";
+import { consumeCounters, refundCounters } from "@/lib/billing-service";
 import { enrichProspectFromWeb } from "@/lib/enrichment";
 import { FirecrawlError, isFirecrawlConfigured } from "@/lib/firecrawl";
 import { getProfile, getProspect, updateProspectDescription } from "@/lib/repo";
@@ -27,22 +28,34 @@ export async function POST(_request: Request, { params }: Context) {
     if (!prospect) return jsonError("Prospect introuvable.", 404);
     const profile = await getProfile(userId);
 
+    const consumed = await consumeCounters(userId, { enrichments: 1, aiCredits: 2 });
     let result;
     try {
-      result = await enrichProspectFromWeb(prospect, profile);
+      try {
+        result = await enrichProspectFromWeb(prospect, profile);
+      } catch (error) {
+        if (error instanceof FirecrawlError) {
+          await refundCounters(userId, consumed.periodStart, { enrichments: 1, aiCredits: 2 });
+          return jsonError(error.message, 502);
+        }
+        throw error;
+      }
+
+      const updated = await updateProspectDescription(userId, id, result.description);
+      if (!updated) {
+        await refundCounters(userId, consumed.periodStart, { enrichments: 1, aiCredits: 2 });
+        return jsonError("Prospect introuvable.", 404);
+      }
+      return Response.json({
+        prospect: updated,
+        sources: result.sources,
+        generatedBy: result.generatedBy,
+        notice: result.notice,
+      });
     } catch (error) {
-      if (error instanceof FirecrawlError) return jsonError(error.message, 502);
+      await refundCounters(userId, consumed.periodStart, { enrichments: 1, aiCredits: 2 });
       throw error;
     }
-
-    const updated = await updateProspectDescription(userId, id, result.description);
-    if (!updated) return jsonError("Prospect introuvable.", 404);
-    return Response.json({
-      prospect: updated,
-      sources: result.sources,
-      generatedBy: result.generatedBy,
-      notice: result.notice,
-    });
   } catch (error) {
     return serverError(error);
   }

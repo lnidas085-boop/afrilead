@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   Building2,
+  CreditCard,
   FileSearch,
   LayoutDashboard,
   LogOut,
@@ -46,11 +47,19 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
     items: [
       { href: "/profil", label: "Profil entreprise", description: "La source de vérité", icon: Building2 },
       { href: "/instructions", label: "Instructions IA", description: "Ton, style, règles", icon: SlidersHorizontal },
+      { href: "/abonnement", label: "Abonnement & crédits", description: "Offres, quotas, paiement", icon: CreditCard },
     ],
   },
 ];
 
 type AiStatus = { configured: boolean; model: string };
+
+function visibleGroups(whatsappAllowed: boolean): { title: string; items: NavItem[] }[] {
+  return GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => item.href !== "/whatsapp" || whatsappAllowed),
+  }));
+}
 
 function isActivePath(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/";
@@ -94,10 +103,18 @@ function Brand({ onDark = true, onClick }: { onDark?: boolean; onClick?: () => v
   );
 }
 
-function NavLinks({ pathname, onNavigate }: { pathname: string; onNavigate?: () => void }) {
+function NavLinks({
+  pathname,
+  onNavigate,
+  whatsappAllowed,
+}: {
+  pathname: string;
+  onNavigate?: () => void;
+  whatsappAllowed: boolean;
+}) {
   return (
     <div className="space-y-7">
-      {GROUPS.map((group) => (
+      {visibleGroups(whatsappAllowed).map((group) => (
         <div key={group.title}>
           <p className="mb-2 px-3 text-[10.5px] font-bold uppercase tracking-[0.16em] text-slate-500">
             {group.title}
@@ -233,7 +250,25 @@ export default function Nav() {
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
+  const [whatsappAllowed, setWhatsappAllowed] = useState(false);
   const isAuthPage = pathname.startsWith("/auth") || pathname.startsWith("/onboarding");
+
+  useEffect(() => {
+    if (isAuthPage) return;
+    let cancelled = false;
+    fetch("/api/billing", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.billing) return;
+        setWhatsappAllowed(
+          Boolean(data.billing.subscription?.active && data.billing.limits?.whatsappEnabled),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [pathname, isAuthPage]);
 
   useEffect(() => {
     if (isAuthPage) return;
@@ -298,7 +333,7 @@ export default function Nav() {
         </div>
 
         <nav className="relative min-h-0 flex-1 overflow-y-auto px-4 pb-4" aria-label="Navigation principale">
-          <NavLinks pathname={pathname} />
+          <NavLinks pathname={pathname} whatsappAllowed={whatsappAllowed} />
         </nav>
 
         <div className="relative space-y-3 p-4">
@@ -366,7 +401,7 @@ export default function Nav() {
               </button>
             </div>
             <nav className="relative min-h-0 flex-1 overflow-y-auto px-4 pb-4" aria-label="Navigation principale">
-              <NavLinks pathname={pathname} onNavigate={() => setDrawerOpen(false)} />
+              <NavLinks pathname={pathname} onNavigate={() => setDrawerOpen(false)} whatsappAllowed={whatsappAllowed} />
             </nav>
             <div className="relative space-y-3 p-4">
               <AiStatusCard status={aiStatus} />
