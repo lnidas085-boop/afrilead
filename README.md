@@ -59,7 +59,9 @@ Copiez `.env.example` en `.env.local` pour le développement local. En productio
 | `ARENA_MODEL` | Défaut : `deepseek-v4p1-flash-1214` |
 | `AI_PROVIDER` | Vide = FreeModel puis Arena ; `arena` = inverse l'ordre ; `demo` = force le mode démo |
 | `APIFY_TOKEN` | Jeton Apify pour la recherche de prospects |
-| `FIRECRAWL_API_KEY` | Clé Firecrawl : enrichissement web de la fiche prospect (résumé d'activités) et lecture des résultats publics d'appels d'offres J360 |
+| `FIRECRAWL_API_KEY` | Clé Firecrawl pour l'enrichissement web de la fiche prospect (résumé d'activités) |
+| `J360_EMAIL` | E-mail du compte J360 utilisé côté serveur pour la recherche d'appels d'offres (Cameroun et Afrique) |
+| `J360_PASSWORD` | Mot de passe du compte J360 (usage serveur uniquement, jamais exposé au navigateur) |
 | `WACONNECT_API_KEY` | Clé WaaConnect pour l'agent WhatsApp |
 
 Le modèle IA est configuré **côté serveur** : l'interface affiche le fournisseur et le modèle actifs (bouton « Modèle ») mais ne permet pas d'en choisir d'autres. Pour changer de modèle, modifiez `FREEMODEL_MODEL` / `ARENA_MODEL` puis redéployez.

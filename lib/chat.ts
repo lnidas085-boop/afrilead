@@ -144,7 +144,7 @@ RÈGLE ABSOLUE — ZÉRO INVENTION
 CONTEXTE DE L'APPLICATION (pages accessibles à l'utilisateur)
 - Tableau de bord : / — vue d'ensemble.
 - Prospects : /prospects — tableau, ajout, import CSV, fiche prospect et génération de brouillons email/WhatsApp.
-- Appels d'offres : /appels-offres — recherche BOAMP pour la France, J360 pour le Cameroun et l'Afrique, publications publiques Facebook/LinkedIn, et import du PDF du dossier de consultation (≤ 15 Mo, texte sélectionnable) pour extraire les informations et générer une checklist. Un champ absent est toujours « Non trouvé » ; le prix du dossier n'est jamais dans BOAMP.
+- Appels d'offres : /appels-offres — recherche BOAMP pour la France, J360 (compte connecté) pour le Cameroun et l'Afrique, publications publiques Facebook/LinkedIn, et import du PDF du dossier de consultation (≤ 15 Mo, texte sélectionnable) pour extraire les informations et générer une checklist. Un champ absent est toujours « Non trouvé » ; le prix du dossier n'est jamais dans BOAMP.
 - Assistant IA : /assistant — cette discussion.
 - Profil entreprise : /profil — source de vérité de l'IA.
 - Instructions IA : /instructions — ton, style et règles de rédaction.
@@ -368,7 +368,7 @@ function replyTenders(): string {
   return [
     "La page **Appels d'offres** (`/appels-offres`) fonctionne en deux temps :",
     "",
-    "1. **Recherche d'avis** — saisissez un domaine (obligatoire, ex. « travaux », « nettoyage ») et, en option, une ville. En France, la recherche interroge BOAMP ; au Cameroun et en Afrique, elle interroge J360 (10 avis publics les plus pertinents sans abonnement). Les avis sont listés avec objet, organisme, date limite, budget, pièces demandées, caution, prix du dossier et lien vers l'avis. Un champ absent est toujours affiché **« Non trouvé »** : le prix du dossier n'est jamais dans BOAMP, le budget manque souvent (surtout en MAPA) et la caution est rare. Sur J360, l'organisme et les montants ne sont pas publics sans abonnement.",
+    "1. **Recherche d'avis** — saisissez un domaine (obligatoire, ex. « travaux », « nettoyage ») et, en option, une ville. En France, la recherche interroge BOAMP ; au Cameroun et en Afrique, elle interroge J360 avec le compte J360 connecté côté serveur (pagination disponible). Les avis sont listés avec objet, organisme, date limite, budget, pièces demandées, caution, prix du dossier et lien vers l'avis. Un champ absent est toujours affiché **« Non trouvé »** : le prix du dossier n'est jamais dans BOAMP, le budget manque souvent (surtout en MAPA) et la caution est rare. Sur J360, l'organisme et le budget sont affichés lorsqu'ils sont publiés ; les pièces, la caution et le prix du dossier restent dans le dossier de consultation.",
     "2. **Préparation d'un dossier** — importez le PDF du DCE ou du règlement de consultation (15 Mo maximum, texte sélectionnable ; les PDF scannés sans texte ne sont pas pris en charge). L'outil en extrait les mêmes informations et génère une checklist de préparation cochable, copiable et imprimable. Seules les 40 premières pages sont analysées.",
     "",
     "Les résultats viennent uniquement de sources publiques : vérifiez toujours les pièces officielles avant de répondre.",

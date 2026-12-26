@@ -280,7 +280,7 @@ export default function TendersClient() {
         icon={FileSearch}
         eyebrow="Marchés publics"
         title={"Appels d'offres — en mode beta"}
-        description="Recherchez des avis en France sur BOAMP, des appels d'offres publics et privés au Cameroun et en Afrique sur J360, ou des publications publiques Facebook/LinkedIn. Les informations affichées proviennent uniquement de la source : ce qui n'y figure pas s'affiche « Non trouvé », sans aucune invention."
+        description="Recherchez des avis en France sur BOAMP, des appels d'offres publics et privés au Cameroun et en Afrique sur J360 (compte connecté), ou des publications publiques Facebook/LinkedIn. Les informations affichées proviennent uniquement de la source : ce qui n'y figure pas s'affiche « Non trouvé », sans aucune invention."
         actions={
           <Badge tone="sky" icon={Database}>
             Sources : BOAMP · J360 · Réseaux publics
@@ -622,16 +622,7 @@ export default function TendersClient() {
                       ))}
                     </div>
 
-                    {results.source === "J360" && total > itemCount ? (
-                      <div className="rounded-2xl bg-white/70 px-4 py-4 text-center ring-1 ring-inset ring-slate-200/80">
-                        <p className="text-xs leading-relaxed text-slate-600">
-                          J360 affiche les <strong>{itemCount}</strong> avis les plus pertinents sur{" "}
-                          <strong>{total.toLocaleString("fr-FR")}</strong> trouvés (version publique sans
-                          abonnement). Affinez le domaine ou la ville pour cibler d&apos;autres avis, ou
-                          ouvrez J360 pour consulter la liste complète.
-                        </p>
-                      </div>
-                    ) : itemCount < total && results.source !== "J360" ? (
+                    {itemCount < total ? (
                       <div className="flex flex-col items-center gap-2.5 rounded-2xl bg-white/70 px-4 py-4 ring-1 ring-inset ring-slate-200/80">
                         {moreError ? (
                           <p role="alert" className="text-sm font-medium text-rose-700">

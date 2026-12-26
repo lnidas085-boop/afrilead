@@ -1,8 +1,7 @@
 /**
  * Client Firecrawl (côté serveur uniquement).
- * Sert à la recherche web pour enrichir la fiche d'un prospect (résumé de ses
- * activités) et à la lecture des résultats publics d'appels d'offres J360
- * (le site J360 bloque les requêtes serveur directes).
+ * Sert uniquement à la recherche web pour enrichir la fiche d'un prospect
+ * (résumé de ses activités). Aucune autre fonctionnalité n'utilise Firecrawl.
  */
 
 export class FirecrawlError extends Error {
@@ -17,12 +16,6 @@ export type FirecrawlSearchResult = {
   url: string;
   description: string;
   markdown: string;
-};
-
-export type FirecrawlScrapeResult = {
-  url: string;
-  markdown: string;
-  html: string;
 };
 
 const DEFAULT_BASE_URL = "https://api.firecrawl.dev/v2";
@@ -177,74 +170,6 @@ export async function firecrawlSearch(
     }
     const payload = await response.json().catch(() => null);
     return extractResults(payload);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** Lit une page publique avec Firecrawl (v2 /scrape), au format HTML et Markdown. */
-export async function firecrawlScrape(
-  url: string,
-  options: { timeoutMs?: number; waitForMs?: number; maxAgeMs?: number } = {},
-): Promise<FirecrawlScrapeResult> {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    throw new FirecrawlError(
-      "La lecture web n'est pas configurée : ajoutez la clé FIRECRAWL_API_KEY côté serveur.",
-    );
-  }
-  const baseUrl = trimSlash((process.env.FIRECRAWL_BASE_URL ?? "").trim() || DEFAULT_BASE_URL);
-  const timeoutMs = options.timeoutMs ?? 55_000;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const body: Record<string, unknown> = {
-      url,
-      formats: ["html", "markdown"],
-      onlyMainContent: true,
-      waitFor: options.waitForMs ?? 1_200,
-      timeout: Math.max(timeoutMs - 2_000, 5_000),
-      maxAge: options.maxAgeMs ?? 300_000,
-    };
-
-    let response: Response;
-    try {
-      response = await fetch(`${baseUrl}/scrape`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-        cache: "no-store",
-      });
-    } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") {
-        throw new FirecrawlError("La lecture de la page a dépassé le temps imparti. Réessayez.");
-      }
-      throw new FirecrawlError("Impossible de joindre Firecrawl pour le moment. Réessayez.");
-    }
-
-    if (!response.ok) {
-      const text = await response.text().catch(() => "");
-      throw new FirecrawlError(providerErrorMessage(response.status, text));
-    }
-    const payload = (await response.json().catch(() => null)) as
-      | { success?: boolean; data?: { html?: unknown; markdown?: unknown; rawHtml?: unknown }; error?: unknown }
-      | null;
-    if (!payload || payload.success === false) {
-      const detail =
-        typeof payload?.error === "string" ? payload.error.replace(/\s+/g, " ").trim().slice(0, 200) : "";
-      throw new FirecrawlError(`Firecrawl n'a pas pu lire la page${detail ? " : " + detail : "."}`);
-    }
-    const data = payload.data ?? {};
-    return {
-      url,
-      html: typeof data.html === "string" ? data.html : typeof data.rawHtml === "string" ? data.rawHtml : "",
-      markdown: typeof data.markdown === "string" ? data.markdown : "",
-    };
   } finally {
     clearTimeout(timer);
   }

@@ -1,4 +1,5 @@
-// Test E2E de la recherche d'appels d'offres J360 (Cameroun + Afrique).
+// Test E2E de la recherche d'appels d'offres J360 avec le compte connecté côté serveur
+// (Cameroun, Afrique, pagination).
 // Usage : node scripts/test-j360.mjs (serveur dev local sur 3100) ou TEST_BASE_URL=https://afrilead.netlify.app
 
 import { readFileSync } from "node:fs";
@@ -65,11 +66,19 @@ function validateResponse(label, data, expected) {
     typeof r?.sourceUrl === "string" && r.sourceUrl.startsWith("https://www.j360.info/appels-d-offres/afrique/"),
     r?.sourceUrl,
   );
+  const maxItems = expected.maxItems ?? 20;
   check(
-    `${label} : 1 à 10 avis retournés`,
-    Array.isArray(r?.items) && r.items.length >= 1 && r.items.length <= 10,
+    `${label} : 1 à ${maxItems} avis retournés`,
+    Array.isArray(r?.items) && r.items.length >= 1 && r.items.length <= maxItems,
     `items=${r?.items?.length}`,
   );
+  if (expected.count !== undefined) {
+    check(
+      `${label} : ${expected.count} avis retournés`,
+      r?.items?.length === expected.count,
+      `items=${r?.items?.length}`,
+    );
+  }
   check(
     `${label} : compteur total cohérent`,
     typeof r?.total === "number" && r.total >= (r?.items?.length ?? 0),
@@ -77,11 +86,12 @@ function validateResponse(label, data, expected) {
   );
   const first = r?.items?.[0];
   check(
-    `${label} : avis complet (id, objet, lien, source)`,
+    `${label} : avis complet (id, objet, lien public, source)`,
     Boolean(
       first?.id &&
         first?.objet &&
-        /^https:\/\/www\.j360\.info\//.test(first?.lienOriginal ?? "") &&
+        /^https:\/\/www\.j360\.info\/en\/tenders\//.test(first?.lienOriginal ?? "") &&
+        first?.lienOriginal?.includes(`/tenders/${first.id}`) &&
         first?.source === "J360",
     ),
     JSON.stringify(first),
@@ -96,14 +106,22 @@ function validateResponse(label, data, expected) {
     ),
   );
   check(
-    `${label} : champs non publics laissés vides`,
+    `${label} : organisme et budget affichés ou laissés vides`,
     r?.items?.every(
       (item) =>
-        item.organisme === null &&
-        item.budget === null &&
+        (item.organisme === null || (typeof item.organisme === "string" && item.organisme.trim().length > 0)) &&
+        (item.budget === null || (typeof item.budget === "string" && item.budget.trim().length > 0)),
+    ),
+  );
+  check(
+    `${label} : champs réservés au dossier laissés vides`,
+    r?.items?.every(
+      (item) =>
         item.piecesDemandees === null &&
         item.caution === null &&
-        item.prixDossier === null,
+        item.prixDossier === null &&
+        (item.dateLimite === null ||
+          (typeof item.dateLimite === "string" && item.dateLimite.trim().length > 0)),
     ),
   );
   check(
@@ -156,6 +174,27 @@ async function main() {
 
   const afrique = await request("/api/tenders/search?domaine=informatique&pays=Afrique");
   validateResponse("Afrique", afrique, { category: "it-telecoms" });
+
+  const page1 = await request(
+    "/api/tenders/search?domaine=travaux&pays=Cameroun&limit=30&page=1",
+  );
+  validateResponse("Cameroun page 1 (30)", page1, { maxItems: 30, count: 30 });
+  const page2 = await request(
+    "/api/tenders/search?domaine=travaux&pays=Cameroun&limit=30&page=2",
+  );
+  validateResponse("Cameroun page 2 (30)", page2, { maxItems: 30, count: 30 });
+  const ids1 = new Set((page1.json?.items ?? []).map((item) => item.id));
+  const overlap = (page2.json?.items ?? []).filter((item) => ids1.has(item.id));
+  check(
+    "Pagination J360 : pages 1 et 2 sans doublon",
+    page1.status === 200 && page2.status === 200 && overlap.length === 0,
+    `doublons=${overlap.map((item) => item.id).join(",")}`,
+  );
+  check(
+    "Pagination J360 : même total sur les deux pages",
+    page1.json?.total === page2.json?.total && page2.json?.page === 2,
+    `total1=${page1.json?.total} total2=${page2.json?.total} page2=${page2.json?.page}`,
+  );
 
   const signout = await request("/api/auth/sign-out", { method: "POST", body: {} });
   check("Déconnexion", signout.status === 200);

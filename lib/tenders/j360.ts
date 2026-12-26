@@ -1,11 +1,10 @@
-import { FirecrawlError, firecrawlScrape } from "@/lib/firecrawl";
 import type { NullableText, TenderNotice, TenderSearchResponse } from "./types";
 
 /**
- * Recherche d'appels d'offres sur J360 (https://www.j360.info).
- * Le site bloque les requêtes serveur directes : la page publique de résultats
- * est lue via Firecrawl, puis les champs sont extraits littéralement du HTML.
- * Sans abonnement, J360 expose au maximum 10 avis par recherche.
+ * Recherche d'appels d'offres J360 avec le compte J360 configuré côté serveur.
+ * La connexion se fait directement sur app.j360.info (formulaire Django + CSRF),
+ * puis les résultats sont lus sur l'API interne `/api/announces` avec la session
+ * du compte. Les identifiants et cookies restent uniquement en mémoire serveur.
  */
 
 export class J360Error extends Error {
@@ -23,12 +22,15 @@ export type J360SearchParams = {
   limit: number;
 };
 
-const BASE_URL = "https://www.j360.info/appels-d-offres/afrique";
-const CAMEROON_URL = `${BASE_URL}/cameroun/`;
-const AFRICA_URL = `${BASE_URL}/`;
-const MAX_PUBLIC_RESULTS = 10;
-const CACHE_TTL_MS = 5 * 60_000;
-const CACHE_MAX_ENTRIES = 30;
+const APP_BASE = "https://app.j360.info";
+const LOGIN_URL = `${APP_BASE}/login/?next=/`;
+const API_BASE = `${APP_BASE}/api`;
+const PUBLIC_BASE = "https://www.j360.info/appels-d-offres/afrique";
+const USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const API_PAGE_SIZE = 20;
+const REQUEST_TIMEOUT_MS = 25_000;
+const SESSION_MAX_AGE_MS = 30 * 60_000;
 
 type J360Category = { slug: string; label: string; keywords: string[] };
 
@@ -127,7 +129,7 @@ function normalize(value: string): string {
     .trim();
 }
 
-/** Associe le domaine saisi à une catégorie J360, si un mot-clé connu est reconnu. */
+/** Associe le domaine saisi à une catégorie lisible, si un mot-clé connu est reconnu. */
 export function inferJ360Category(domaine: string): J360Category | null {
   const normalized = ` ${normalize(domaine)} `;
   let best: { category: J360Category; score: number } | null = null;
@@ -148,282 +150,381 @@ export function buildJ360SearchUrl(params: {
   pays: "Cameroun" | "Afrique";
   category?: J360Category | null;
 }): string {
-  const url = new URL(params.pays === "Cameroun" ? CAMEROON_URL : AFRICA_URL);
+  const url = new URL(params.pays === "Cameroun" ? `${PUBLIC_BASE}/cameroun/` : `${PUBLIC_BASE}/`);
   const query = [params.domaine, params.ville ?? ""].map((part) => part.trim()).filter(Boolean).join(" ");
   if (query) url.searchParams.set("q", query.slice(0, 120));
   if (params.category) url.searchParams.set("cat", params.category.slug);
   return url.toString();
 }
 
-const HTML_ENTITIES: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-  rsquo: "’",
-  lsquo: "‘",
-  ldquo: "“",
-  rdquo: "”",
-  hellip: "…",
-  ndash: "–",
-  mdash: "—",
-  eacute: "é",
-  egrave: "è",
-  ecirc: "ê",
-  agrave: "à",
-  acirc: "â",
-  ccedil: "ç",
-  ugrave: "ù",
-  ucirc: "û",
-  icirc: "î",
-  ocirc: "ô",
-  ograve: "ò",
-  deg: "°",
-  euro: "€",
-};
-
-function decodeEntities(value: string): string {
-  return value.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match, code: string) => {
-    if (code[0] === "#") {
-      const hex = code[1]?.toLowerCase() === "x";
-      const parsed = Number.parseInt(code.slice(hex ? 2 : 1), hex ? 16 : 10);
-      if (Number.isFinite(parsed) && parsed > 0 && parsed <= 0x10ffff) {
-        try {
-          return String.fromCodePoint(parsed);
-        } catch {
-          return match;
-        }
-      }
-      return match;
-    }
-    return HTML_ENTITIES[code.toLowerCase()] ?? match;
-  });
+function j360Credentials(): { email: string; password: string } | null {
+  const email = (process.env.J360_EMAIL ?? "").trim();
+  const password = (process.env.J360_PASSWORD ?? "").trim();
+  if (!email || !password) return null;
+  return { email, password };
 }
 
-function htmlToText(value: string): string {
-  return decodeEntities(value.replace(/<[^>]*>/g, " "))
+export function isJ360Configured(): boolean {
+  return j360Credentials() !== null;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Session J360 (cookies en mémoire serveur uniquement)                      */
+/* -------------------------------------------------------------------------- */
+
+type J360Session = { cookies: Map<string, string>; createdAt: number };
+
+let session: J360Session | null = null;
+let loginPromise: Promise<J360Session> | null = null;
+let africanCountryCodes: string[] | null = null;
+
+function collectCookies(res: Response, jar: Map<string, string>): void {
+  const list = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [];
+  for (const raw of list) {
+    const [pair] = raw.split(";");
+    const idx = pair.indexOf("=");
+    if (idx > 0) jar.set(pair.slice(0, idx).trim(), pair.slice(idx + 1).trim());
+  }
+}
+
+function cookieHeader(jar: Map<string, string>): string {
+  return Array.from(jar.entries())
+    .map(([key, value]) => `${key}=${value}`)
+    .join("; ");
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal, cache: "no-store" });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function loginJ360(): Promise<J360Session> {
+  const credentials = j360Credentials();
+  if (!credentials) {
+    throw new J360Error(
+      "La recherche J360 n'est pas configurée : ajoutez J360_EMAIL et J360_PASSWORD côté serveur.",
+    );
+  }
+
+  const jar = new Map<string, string>();
+  try {
+    const loginPage = await fetchWithTimeout(LOGIN_URL, {
+      redirect: "manual",
+      headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml" },
+    });
+    collectCookies(loginPage, jar);
+    const html = await loginPage.text();
+    const csrf = html.match(/name="csrfmiddlewaretoken"\s+value="([^"]+)"/)?.[1];
+    if (loginPage.status !== 200 || !csrf) {
+      throw new J360Error("La page de connexion J360 est indisponible. Réessayez dans un instant.");
+    }
+
+    const body = new URLSearchParams({
+      csrfmiddlewaretoken: csrf,
+      username: credentials.email,
+      password: credentials.password,
+      remember_me: "on",
+    });
+    const response = await fetchWithTimeout(LOGIN_URL, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        "User-Agent": USER_AGENT,
+        Accept: "text/html,application/xhtml+xml",
+        "Content-Type": "application/x-www-form-urlencoded",
+        Origin: APP_BASE,
+        Referer: LOGIN_URL,
+        Cookie: cookieHeader(jar),
+      },
+      body: body.toString(),
+    });
+    collectCookies(response, jar);
+    const location = response.headers.get("location") ?? "";
+    const loggedIn = response.status >= 300 && response.status < 400 && !location.includes("/login");
+    if (!loggedIn || !jar.has("sessionid")) {
+      throw new J360Error(
+        "J360 a refusé la connexion du compte configuré. Vérifiez J360_EMAIL et J360_PASSWORD côté serveur.",
+      );
+    }
+    return { cookies: jar, createdAt: Date.now() };
+  } catch (error) {
+    if (error instanceof J360Error) throw error;
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new J360Error("J360 n'a pas répondu à temps. Réessayez dans quelques instants.");
+    }
+    throw new J360Error("Impossible de joindre J360 pour le moment. Vérifiez votre connexion Internet.");
+  }
+}
+
+async function getSession(forceNew = false): Promise<J360Session> {
+  if (!forceNew && session && Date.now() - session.createdAt < SESSION_MAX_AGE_MS) return session;
+  if (!loginPromise) {
+    loginPromise = loginJ360()
+      .then((created) => {
+        session = created;
+        return created;
+      })
+      .finally(() => {
+        loginPromise = null;
+      });
+  }
+  return loginPromise;
+}
+
+async function j360ApiGet(
+  path: string,
+  params: Array<[string, string]> = [],
+  timeoutMs = REQUEST_TIMEOUT_MS,
+  notFoundAsEmpty = false,
+): Promise<unknown> {
+  const url = new URL(`${API_BASE}/${path.replace(/^\/+/, "")}`);
+  for (const [key, value] of params) url.searchParams.append(key, value);
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const current = await getSession(attempt > 0);
+    let response: Response;
+    try {
+      response = await fetchWithTimeout(
+        url.toString(),
+        {
+          redirect: "manual",
+          headers: {
+            "User-Agent": USER_AGENT,
+            Accept: "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+            Referer: `${APP_BASE}/`,
+            Cookie: cookieHeader(current.cookies),
+          },
+        },
+        timeoutMs,
+      );
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new J360Error("J360 n'a pas répondu à temps. Réessayez dans quelques instants.");
+      }
+      throw new J360Error("Impossible de joindre J360 pour le moment. Réessayez.");
+    }
+
+    if (response.status === 401 || response.status === 403 || (response.status >= 300 && response.status < 400)) {
+      if (attempt === 0) {
+        session = null;
+        continue;
+      }
+      throw new J360Error("La session J360 a expiré. Réessayez dans un instant.");
+    }
+    if (response.status === 404 && notFoundAsEmpty) {
+      return { count: 0, results: [], total_pages: 0 };
+    }
+    if (!response.ok) {
+      if (response.status === 429) {
+        throw new J360Error("J360 limite temporairement les requêtes. Réessayez dans quelques instants.");
+      }
+      throw new J360Error(`J360 est momentanément indisponible (HTTP ${response.status}). Réessayez plus tard.`);
+    }
+    const payload = await response.json().catch(() => null);
+    if (payload === null) {
+      throw new J360Error("La réponse de J360 est illisible. Réessayez plus tard.");
+    }
+    return payload;
+  }
+  throw new J360Error("La session J360 a expiré. Réessayez dans un instant.");
+}
+
+async function getAfricanCountryCodes(): Promise<string[]> {
+  if (africanCountryCodes) return africanCountryCodes;
+  const payload = await j360ApiGet("countries");
+  if (!Array.isArray(payload)) return ["CM"];
+  const codes: string[] = [];
+  for (const item of payload) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as { code?: unknown; zone?: { code?: unknown } };
+    if (typeof record.code === "string" && record.code && record.zone?.code === "03") {
+      codes.push(record.code);
+    }
+  }
+  if (!codes.includes("CM")) codes.push("CM");
+  africanCountryCodes = codes;
+  return codes;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Mapping des avis J360 → TenderNotice                                      */
+/* -------------------------------------------------------------------------- */
+
+function cleanText(value: unknown, maxLen = 500): string | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const text = String(value)
+    .replace(/<[^>]*>/g, " ")
     .replace(/[\u00a0\u202f]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+  if (!text) return null;
+  return text.length > maxLen ? `${text.slice(0, maxLen - 1).trimEnd()}…` : text;
 }
 
-function cleanHref(value: string): string | null {
-  const href = decodeEntities(value).trim();
-  if (!href) return null;
-  try {
-    const url = new URL(href);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-    return url.toString();
-  } catch {
-    return null;
-  }
+function formatAmount(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as { montant?: unknown; devise?: unknown };
+  const montant = typeof record.montant === "number" ? record.montant : Number(record.montant);
+  if (!Number.isFinite(montant)) return null;
+  const devise = typeof record.devise === "string" ? record.devise.trim() : "";
+  const formatted = montant.toLocaleString("fr-FR", { maximumFractionDigits: 0 });
+  return devise ? `${formatted} ${devise}` : formatted;
 }
 
-function firstMatch(text: string, regex: RegExp): string | null {
-  const match = text.match(regex);
-  return match && typeof match[1] === "string" ? match[1] : null;
-}
-
-function parseFrenchDate(value: string | null): string | null {
-  if (!value) return null;
-  const raw = value.trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
-  const slash = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (slash) {
-    const month = Number(slash[1]);
-    const day = Number(slash[2]);
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return `${slash[3]}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    }
-  }
-  return raw;
-}
-
-function translateType(raw: string | null): string | null {
+function formatDeadline(value: unknown): NullableText {
+  const raw = cleanText(value, 60);
   if (!raw) return null;
-  const key = normalize(raw);
-  if (key === "ongoing tender") return "Avis en cours";
-  if (key === "prior information notice") return "Avis préalable";
-  if (key === "award notice") return "Attribution";
-  if (key === "calls for projects") return "Appel à projets";
-  if (key === "closed tender" || key === "closed tenders") return "Avis clôturé";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  // J360 ne publie souvent que la date (minuit) : on n'affiche pas une heure inventée.
+  if (/^\d{4}-\d{2}-\d{2}T00:00:00(?:\.0+)?$/.test(raw)) return raw.slice(0, 10);
   return raw;
 }
 
-function extractLocation(card: string): string | null {
-  const marker = card.indexOf("used-to-test-location");
-  if (marker < 0) return null;
-  const block = card.slice(marker, marker + 900);
-  const alt = firstMatch(block, /<img[^>]*alt="([^"]+)"/i);
-  if (alt) {
-    const text = htmlToText(alt);
-    if (text) return text.charAt(0).toUpperCase() + text.slice(1);
-  }
-  const span = firstMatch(block, /<span>([^<]+)<\/span>/i);
-  return span ? htmlToText(span) || null : null;
+/**
+ * Construit le slug de l'URL publique J360 : accents conservés, apostrophes retirées,
+ * espaces et ponctuation remplacés par des tirets (l'identifiant numérique suffit à retrouver l'avis).
+ */
+function buildPublicNoticeUrl(id: string, title: string): string {
+  const slug = title
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/['’`]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 72)
+    .replace(/-+$/g, "");
+  return `https://www.j360.info/en/tenders/${encodeURIComponent(id)}${slug ? `-${encodeURIComponent(slug)}` : ""}/`;
 }
 
-function extractDeadline(card: string): NullableText {
-  const datetime = firstMatch(card, /itemprop="validThrough"[^>]*datetime="([^"]+)"/i);
-  if (datetime) return parseFrenchDate(datetime);
-  const raw = firstMatch(
-    card,
-    /class="[^"]*deadline[^"]*"[^>]*>\s*([0-9]{1,2}\/[0-9]{1,2}\/[0-9]{4})\s*</i,
-  );
-  return parseFrenchDate(raw);
-}
+function mapNotice(record: Record<string, unknown>, category: J360Category | null): TenderNotice | null {
+  const id = typeof record.id === "number" || typeof record.id === "string" ? String(record.id).trim() : "";
+  const objet = cleanText(record.title, 600);
+  if (!id || !objet) return null;
 
-/** Extrait les avis (au maximum 10) et le compteur total d'une page de résultats J360. */
-export function parseJ360Results(html: string): { items: TenderNotice[]; count: number } {
-  const totalMatch =
-    firstMatch(html, /id="count_value"[^>]*>\s*([\d\s.,]+?)\s*</i) ??
-    firstMatch(html, /([\d\s.,]+?)\s+(?:bids? found|appels? d['’]offres?)/i);
-  const parsedCount = totalMatch ? Number(totalMatch.replace(/[^\d]/g, "")) : 0;
-  const count = Number.isFinite(parsedCount) && parsedCount > 0 ? parsedCount : 0;
+  const place =
+    record.buyer_place && typeof record.buyer_place === "object"
+      ? (record.buyer_place as { country_name?: unknown; dept_name?: unknown })
+      : null;
+  const location =
+    cleanText(record.execution_places_display, 160) ?? cleanText(place?.country_name, 120) ?? null;
+  const departement = cleanText(place?.dept_name, 120);
 
-  const starts: Array<{ index: number; id: string }> = [];
-  const marker = /data-item-id="(\d+)"/g;
-  let match: RegExpExecArray | null;
-  while ((match = marker.exec(html)) !== null) {
-    starts.push({ index: match.index, id: match[1] });
-  }
-
-  const items: TenderNotice[] = [];
-  const seen = new Set<string>();
-  for (let i = 0; i < starts.length; i += 1) {
-    const start = starts[i];
-    const end = i + 1 < starts.length ? starts[i + 1].index : Math.min(html.length, start.index + 20_000);
-    const card = html.slice(start.index, end);
-    if (seen.has(start.id)) continue;
-
-    const anchor = card.match(
-      /<a[^>]*href="(https:\/\/www\.j360\.info\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/i,
-    );
-    if (!anchor) continue;
-    const lien = cleanHref(anchor[1]);
-    const objet = htmlToText(anchor[2]) || null;
-    if (!lien || !objet) continue;
-
-    seen.add(start.id);
-    const badge = firstMatch(card, /class="badge[^"]*"[^>]*>([\s\S]*?)<\/span>/i);
-    const location = extractLocation(card);
-
-    items.push({
-      id: start.id,
-      objet,
-      organisme: null,
-      dateLimite: extractDeadline(card),
-      budget: null,
-      piecesDemandees: null,
-      caution: null,
-      prixDossier: null,
-      lienOriginal: lien,
-      ville: location,
-      departement: null,
-      famille: null,
-      familleLibelle: null,
-      typeMarche: translateType(badge ? htmlToText(badge) : null),
-      procedure: null,
-      dateParution: null,
-      source: "J360",
-    });
-  }
-
-  return { items, count: Math.max(count, items.length) };
-}
-
-type CacheEntry = { expiresAt: number; html: string };
-
-const cache = new Map<string, CacheEntry>();
-
-function readCache(key: string): string | null {
-  const entry = cache.get(key);
-  if (!entry) return null;
-  if (entry.expiresAt <= Date.now()) {
-    cache.delete(key);
-    return null;
-  }
-  return entry.html;
-}
-
-function writeCache(key: string, html: string): void {
-  if (cache.size >= CACHE_MAX_ENTRIES) {
-    const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
-  }
-  cache.set(key, { expiresAt: Date.now() + CACHE_TTL_MS, html });
+  return {
+    id,
+    objet,
+    organisme: cleanText(record.buyer, 300),
+    dateLimite: formatDeadline(record.limit_date),
+    budget: formatAmount(record.amount),
+    piecesDemandees: null,
+    caution: null,
+    prixDossier: null,
+    lienOriginal: buildPublicNoticeUrl(id, objet),
+    ville: location,
+    departement: departement && departement !== location ? departement : null,
+    famille: category?.slug ?? null,
+    familleLibelle: category?.label ?? cleanText(record.source_name, 120),
+    typeMarche: cleanText(record.announce_category, 120) ?? cleanText(record.announce_type, 40),
+    procedure: null,
+    dateParution: cleanText(record.date_publication, 60),
+    source: "J360",
+  };
 }
 
 export async function searchJ360(params: J360SearchParams): Promise<TenderSearchResponse> {
+  if (!isJ360Configured()) {
+    throw new J360Error(
+      "La recherche J360 n'est pas configurée : ajoutez J360_EMAIL et J360_PASSWORD côté serveur.",
+    );
+  }
+
   const domaine = params.domaine.replace(/\s+/g, " ").trim().slice(0, 80);
   const ville = (params.ville ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
   const page = Math.max(1, Math.floor(params.page));
   const limit = Math.min(50, Math.max(1, Math.floor(params.limit)));
   const category = inferJ360Category(domaine);
-  const searchUrl = buildJ360SearchUrl({ domaine, ville, pays: params.pays, category });
-  const baseQuery = { domaine, ville, pays: params.pays };
+  const sourceUrl = buildJ360SearchUrl({ domaine, ville, pays: params.pays, category });
 
-  if (page > 1) {
-    return {
-      items: [],
-      total: 0,
-      page,
-      limit,
-      source: "J360",
-      sourceUrl: searchUrl,
-      query: baseQuery,
-      warning:
-        "J360 ne propose pas de pagination publique sans abonnement : seuls les 10 premiers avis sont accessibles. Affinez le domaine ou la ville pour cibler d'autres avis.",
-    };
-  }
+  const countries = params.pays === "Cameroun" ? ["CM"] : await getAfricanCountryCodes();
+  const offset = (page - 1) * limit;
+  const query = [domaine, ville].filter(Boolean).join(" ");
+  const timeoutMs = countries.length > 5 ? 30_000 : REQUEST_TIMEOUT_MS;
 
-  let html = readCache(searchUrl);
-  if (!html) {
-    try {
-      const scraped = await firecrawlScrape(searchUrl, { timeoutMs: 55_000, waitForMs: 1_200 });
-      html = scraped.html;
-    } catch (error) {
-      if (error instanceof FirecrawlError) {
-        const quota = /quota|crédits|credits|trop de demandes/i.test(error.message);
-        throw new J360Error(
-          quota
-            ? "La recherche J360 est momentanément limitée (quota Firecrawl atteint). Réessayez dans quelques instants."
-            : `La recherche J360 n'a pas abouti : ${error.message}`,
-        );
-      }
-      throw new J360Error("La recherche J360 a échoué. Réessayez dans un instant.");
+  // L'API J360 pagine par 20 : on enchaîne les pages API nécessaires pour servir
+  // exactement la tranche demandée, quel que soit `limit` (20, 30, 50…).
+  const collected: unknown[] = [];
+  let apiPage = Math.floor(offset / API_PAGE_SIZE) + 1;
+  let skip = offset % API_PAGE_SIZE;
+  let total: number | null = null;
+  let totalPages: number | null = null;
+
+  while (collected.length < limit) {
+    if (totalPages !== null && apiPage > totalPages) break;
+    const queryParams: Array<[string, string]> = [
+      ["q", query.slice(0, 200)],
+      ["op", "AND"],
+      ["search_all_fields", "true"],
+      ["type", "mc,ma"],
+      ["order_by", "-created"],
+      ["page", String(apiPage)],
+    ];
+    for (const code of countries) queryParams.push(["countries", code]);
+
+    const payload = (await j360ApiGet("announces", queryParams, timeoutMs, true)) as {
+      count?: unknown;
+      results?: unknown;
+      total_pages?: unknown;
+    } | null;
+    const rawResults = Array.isArray(payload?.results) ? (payload.results as unknown[]) : [];
+
+    if (total === null) {
+      total =
+        typeof payload?.count === "number" && Number.isFinite(payload.count)
+          ? payload.count
+          : rawResults.length;
     }
-    if (!html || !/results-item/.test(html)) {
-      throw new J360Error(
-        "J360 n'a pas renvoyé de résultats lisibles (page ralentie ou modifiée). Réessayez dans quelques instants.",
-      );
+    if (totalPages === null) {
+      totalPages =
+        typeof payload?.total_pages === "number" && Number.isFinite(payload.total_pages)
+          ? payload.total_pages
+          : null;
     }
-    writeCache(searchUrl, html);
+
+    for (const raw of rawResults.slice(skip)) {
+      if (collected.length >= limit) break;
+      collected.push(raw);
+    }
+    if (rawResults.length < API_PAGE_SIZE) break;
+    apiPage += 1;
+    skip = 0;
   }
 
-  const parsed = parseJ360Results(html);
-  for (const item of parsed.items) {
-    item.famille = category?.slug ?? null;
-    item.familleLibelle = category?.label ?? null;
+  const totalCount = total ?? collected.length;
+  const items: TenderNotice[] = [];
+  for (const raw of collected) {
+    if (!raw || typeof raw !== "object") continue;
+    const mapped = mapNotice(raw as Record<string, unknown>, category);
+    if (mapped) items.push(mapped);
   }
-  const items = parsed.items.slice(0, Math.min(limit, MAX_PUBLIC_RESULTS));
 
-  const countLabel = parsed.count.toLocaleString("fr-FR");
   const warning =
-    parsed.items.length === 0
-      ? "J360 n'a retourné aucun avis public pour cette recherche. Essayez un mot-clé plus large ou vérifiez la zone sélectionnée."
-      : `Source J360 : sans abonnement, J360 affiche les 10 avis les plus pertinents (${countLabel} trouvé${parsed.count > 1 ? "s" : ""} au total). L'organisme acheteur, le budget, les pièces, la caution et l'heure limite ne sont pas publics : précisez le domaine ou la ville, puis vérifiez la fiche J360 avant de répondre.`;
+    totalCount === 0
+      ? "Aucun avis J360 ne correspond à cette recherche. Essayez un mot-clé plus large ou vérifiez la zone sélectionnée."
+      : "Source J360 (compte connecté) : l'organisme acheteur et le budget sont affichés lorsqu'ils sont publiés. Les pièces demandées, la caution et le prix du dossier figurent dans le dossier de consultation : vérifiez la fiche J360 avant de répondre.";
 
   return {
     items,
-    total: parsed.count,
+    total: totalCount,
     page,
     limit,
     source: "J360",
-    sourceUrl: searchUrl,
-    query: baseQuery,
+    sourceUrl,
+    query: { domaine, ville, pays: params.pays },
     warning,
   };
 }
