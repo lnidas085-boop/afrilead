@@ -183,6 +183,7 @@ type ProspectRow = {
   source: string;
   rating: number | string | null;
   status: string;
+  description: string | null;
   created_at: Date | string;
   updated_at: Date | string;
 };
@@ -200,6 +201,7 @@ function mapProspect(row: ProspectRow): Prospect {
     status: (STATUSES as readonly string[]).includes(row.status)
       ? (row.status as ProspectStatus)
       : "Nouveau",
+    description: row.description ?? "",
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
   };
@@ -222,11 +224,14 @@ export async function getProspect(userId: string, id: number): Promise<Prospect 
   return rows[0] ? mapProspect(rows[0]) : null;
 }
 
-export async function createProspect(userId: string, input: ProspectInput): Promise<Prospect> {
+export async function createProspect(
+  userId: string,
+  input: ProspectInput & { description?: string },
+): Promise<Prospect> {
   const now = nowIso();
   const rows = await query<ProspectRow>(
-    `INSERT INTO prospects (user_id, name, sector, city, email, phone, source, rating, status, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    `INSERT INTO prospects (user_id, name, sector, city, email, phone, source, rating, status, description, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
      RETURNING *`,
     [
       userId,
@@ -238,12 +243,28 @@ export async function createProspect(userId: string, input: ProspectInput): Prom
       input.source,
       input.rating,
       input.status,
+      (input.description ?? "").slice(0, 4000),
       now,
       now,
     ],
   );
   if (!rows[0]) throw new Error("Impossible de créer le prospect");
   return mapProspect(rows[0]);
+}
+
+export async function updateProspectDescription(
+  userId: string,
+  id: number,
+  description: string,
+): Promise<Prospect | null> {
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const rows = await query<ProspectRow>(
+    `UPDATE prospects SET description = $3, updated_at = $4
+     WHERE user_id = $1 AND id = $2
+     RETURNING *`,
+    [userId, id, description.slice(0, 4000), nowIso()],
+  );
+  return rows[0] ? mapProspect(rows[0]) : null;
 }
 
 export async function updateProspect(

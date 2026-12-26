@@ -8,6 +8,8 @@ import {
   Check,
   Contact,
   Copy,
+  ExternalLink,
+  Globe,
   LoaderCircle,
   Mail,
   MailCheck,
@@ -38,7 +40,7 @@ import {
   cardBase,
   inputBase,
 } from "@/lib/ui";
-import type { Draft, Profile, Prospect, ProspectInput } from "@/lib/types";
+import type { Draft, Profile, Prospect, ProspectInput, WebEnrichmentSource } from "@/lib/types";
 
 type DraftContent = { subject: string; emailBody: string; whatsappMessage: string };
 
@@ -125,6 +127,10 @@ export default function ProspectPanel({
   const [copied, setCopied] = useState<"email" | "whatsapp" | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [enriching, setEnriching] = useState(false);
+  const [enrichError, setEnrichError] = useState("");
+  const [enrichNotice, setEnrichNotice] = useState("");
+  const [enrichSources, setEnrichSources] = useState<WebEnrichmentSource[]>([]);
 
   const lastSavedRef = useRef("");
   const latestSaveRef = useRef("");
@@ -143,6 +149,10 @@ export default function ProspectPanel({
     setConfirmDelete(false);
     setCopied(null);
     setSaveError("");
+    setEnrichError("");
+    setEnrichNotice("");
+    setEnrichSources([]);
+    setEnriching(false);
     try {
       const res = await fetch(`/api/prospects/${id}`, { cache: "no-store" });
       const data = await res.json().catch(() => null);
@@ -300,6 +310,33 @@ export default function ProspectPanel({
       setGenError(err instanceof Error ? err.message : "La génération a échoué.");
     } finally {
       setGenerating(false);
+    }
+  }
+
+  async function handleEnrich() {
+    if (!prospect || enriching) return;
+    setEnriching(true);
+    setEnrichError("");
+    setEnrichNotice("");
+    try {
+      const res = await fetch(`/api/prospects/${prospect.id}/enrich`, { method: "POST" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || "La recherche web a échoué.");
+      const updated = data.prospect as Prospect;
+      setProspect(updated);
+      onUpdated(updated);
+      setEnrichSources(Array.isArray(data.sources) ? (data.sources as WebEnrichmentSource[]) : []);
+      setEnrichNotice(
+        typeof data.notice === "string"
+          ? data.notice
+          : data.generatedBy === "ia"
+            ? "Résumé rédigé par l'IA à partir des pages web trouvées."
+            : "",
+      );
+    } catch (err) {
+      setEnrichError(err instanceof Error ? err.message : "La recherche web a échoué.");
+    } finally {
+      setEnriching(false);
     }
   }
 
@@ -532,6 +569,95 @@ export default function ProspectPanel({
                       <Alert tone="danger" className="mt-3">
                         {editError}
                       </Alert>
+                    ) : null}
+                  </Card>
+
+                  {/* Résumé d'activité (recherche web Firecrawl) */}
+                  <Card>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 ring-1 ring-sky-100">
+                          <Globe className="h-4 w-4" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0">
+                          <h3 className="font-display text-base font-bold tracking-tight text-slate-900">
+                            Résumé d&apos;activité (web)
+                          </h3>
+                          <p className="mt-0.5 text-[11px] text-slate-500">
+                            Recherche web Firecrawl, utilisé aussi par l&apos;IA pour personnaliser les messages.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleEnrich()}
+                        disabled={enriching}
+                        className={btnSecondary + " px-3 py-1.5 text-xs"}
+                      >
+                        {enriching ? (
+                          <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        {enriching
+                          ? "Recherche en cours…"
+                          : prospect.description
+                            ? "Actualiser via le web"
+                            : "Enrichir via le web"}
+                      </button>
+                    </div>
+
+                    {prospect.description ? (
+                      <p className="mt-3 whitespace-pre-line rounded-xl bg-sky-50/60 px-3.5 py-3 text-sm leading-relaxed text-slate-700 ring-1 ring-inset ring-sky-100">
+                        {prospect.description}
+                      </p>
+                    ) : (
+                      <p className="mt-3 rounded-xl border border-dashed border-slate-300 bg-white/70 px-3.5 py-4 text-xs leading-relaxed text-slate-500">
+                        Aucun résumé pour l&apos;instant. Cliquez sur « Enrichir via le web » : Firecrawl recherche
+                        les informations publiques sur cette entreprise, puis l&apos;IA rédige un court résumé de ses
+                        activités.
+                      </p>
+                    )}
+
+                    {enrichError ? (
+                      <Alert tone="danger" className="mt-3">
+                        {enrichError}
+                      </Alert>
+                    ) : null}
+                    {enrichNotice ? (
+                      <Alert tone="info" className="mt-3">
+                        {enrichNotice}
+                      </Alert>
+                    ) : null}
+
+                    {enrichSources.length > 0 ? (
+                      <div className="mt-3">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">
+                          Sources consultées
+                        </p>
+                        <ul className="mt-1.5 space-y-1">
+                          {enrichSources.map((source) => (
+                            <li key={source.url} className="min-w-0">
+                              <a
+                                href={source.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex max-w-full items-center gap-1.5 text-xs font-medium text-brand-700 hover:underline"
+                              >
+                                <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span className="truncate">{source.title}</span>
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+
+                    {prospect.description ? (
+                      <p className="mt-2.5 text-[11px] leading-relaxed text-slate-400">
+                        Résumé généré automatiquement à partir de pages publiques : vérifiez les informations
+                        importantes avant de les utiliser.
+                      </p>
                     ) : null}
                   </Card>
 

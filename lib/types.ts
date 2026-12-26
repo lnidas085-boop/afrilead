@@ -86,8 +86,15 @@ export type ProspectInput = {
 
 export type Prospect = ProspectInput & {
   id: number;
+  /** Résumé des activités du prospect (enrichissement via recherche web Firecrawl). */
+  description: string;
   createdAt: string;
   updatedAt: string;
+};
+
+export type WebEnrichmentSource = {
+  title: string;
+  url: string;
 };
 
 export type Draft = {

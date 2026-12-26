@@ -59,6 +59,7 @@ Copiez `.env.example` en `.env.local` pour le développement local. En productio
 | `ARENA_MODEL` | Défaut : `deepseek-v4p1-flash-1214` |
 | `AI_PROVIDER` | Vide = FreeModel puis Arena ; `arena` = inverse l'ordre ; `demo` = force le mode démo |
 | `APIFY_TOKEN` | Jeton Apify pour la recherche de prospects |
+| `FIRECRAWL_API_KEY` | Clé Firecrawl pour la recherche web enrichissant la fiche prospect (résumé d'activités) |
 | `WACONNECT_API_KEY` | Clé WaaConnect pour l'agent WhatsApp |
 
 Le modèle IA est configuré **côté serveur** : l'interface affiche le fournisseur et le modèle actifs (bouton « Modèle ») mais ne permet pas d'en choisir d'autres. Pour changer de modèle, modifiez `FREEMODEL_MODEL` / `ARENA_MODEL` puis redéployez.

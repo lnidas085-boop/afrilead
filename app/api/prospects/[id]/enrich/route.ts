@@ -1,0 +1,49 @@
+import { connection } from "next/server";
+import { jsonError, parseId, serverError } from "@/lib/api";
+import { requireUserId } from "@/lib/auth/current-user";
+import { enrichProspectFromWeb } from "@/lib/enrichment";
+import { FirecrawlError, isFirecrawlConfigured } from "@/lib/firecrawl";
+import { getProfile, getProspect, updateProspectDescription } from "@/lib/repo";
+
+type Context = { params: Promise<{ id: string }> };
+
+/**
+ * Enrichit la fiche d'un prospect : recherche web Firecrawl + résumé des
+ * activités enregistré dans `description`.
+ */
+export async function POST(_request: Request, { params }: Context) {
+  await connection();
+  try {
+    const userId = await requireUserId();
+    const id = parseId((await params).id);
+    if (id === null) return jsonError("Identifiant invalide.");
+    if (!isFirecrawlConfigured()) {
+      return jsonError(
+        "La recherche web n'est pas configurée : ajoutez la clé FIRECRAWL_API_KEY côté serveur.",
+        503,
+      );
+    }
+    const prospect = await getProspect(userId, id);
+    if (!prospect) return jsonError("Prospect introuvable.", 404);
+    const profile = await getProfile(userId);
+
+    let result;
+    try {
+      result = await enrichProspectFromWeb(prospect, profile);
+    } catch (error) {
+      if (error instanceof FirecrawlError) return jsonError(error.message, 502);
+      throw error;
+    }
+
+    const updated = await updateProspectDescription(userId, id, result.description);
+    if (!updated) return jsonError("Prospect introuvable.", 404);
+    return Response.json({
+      prospect: updated,
+      sources: result.sources,
+      generatedBy: result.generatedBy,
+      notice: result.notice,
+    });
+  } catch (error) {
+    return serverError(error);
+  }
+}

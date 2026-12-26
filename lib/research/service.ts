@@ -924,6 +924,7 @@ export async function importResearchCandidates(
           ? Math.round(candidate.rating)
           : null,
       status: "Nouveau",
+      description: candidate.description.slice(0, 2000),
     });
     registerProspect(created);
     await setResearchCandidateImported(userId, candidate.id, created.id);

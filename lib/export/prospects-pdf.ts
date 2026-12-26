@@ -458,6 +458,7 @@ export async function buildProspectsPdf(payload: ExportPayload): Promise<Uint8Ar
         ["Email", displayValue(p.email)],
         ["Téléphone", displayValue(p.phone)],
         ["Source", displayValue(p.source)],
+        ["Description / activités (web)", displayValue(p.description)],
         ["Note", ratingLabel(p.rating)],
         ["Ajouté le", p.createdAt ? new Date(p.createdAt).toLocaleDateString("fr-FR") : "-"],
       ]);
