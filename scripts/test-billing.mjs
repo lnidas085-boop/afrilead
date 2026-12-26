@@ -30,6 +30,8 @@ const fileEnv = readEnvFile();
 const databaseUrl = process.env.DATABASE_URL || fileEnv.get("DATABASE_URL") || "";
 const webhookSecret = process.env.SASPAY_WEBHOOK_SECRET || fileEnv.get("SASPAY_WEBHOOK_SECRET") || "";
 const apiKey = process.env.SASPAY_API_KEY || fileEnv.get("SASPAY_API_KEY") || "";
+const evolutionWebhookSecret =
+  process.env.EVOLUTION_WEBHOOK_SECRET || fileEnv.get("EVOLUTION_WEBHOOK_SECRET") || "";
 if (!databaseUrl) {
   console.error("DATABASE_URL introuvable.");
   process.exit(1);
@@ -113,6 +115,22 @@ async function sendWebhook(rawBody, { timestamp, signature, includeHeaders = tru
     headers["X-Webhook-Event"] = event;
   }
   const res = await fetch(`${BASE}/api/billing/webhook`, { method: "POST", headers, body: rawBody });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = null;
+  }
+  return { status: res.status, json, text };
+}
+
+async function postRaw(path, { body = "{}", headers = {} } = {}) {
+  const res = await fetch(BASE + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    body,
+  });
   const text = await res.text();
   let json = null;
   try {
@@ -440,6 +458,63 @@ async function main() {
   check("Liste prospects WhatsApp bloquée en essai", waProspects.status === 403 && waProspects.json?.code === "feature_locked", waProspects.status);
   const waConversations = await request("/api/whatsapp/conversations");
   check("Conversations WhatsApp bloquées en essai", waConversations.status === 403 && waConversations.json?.code === "feature_locked", waConversations.status);
+  const waProviderTrial = await request("/api/whatsapp/provider", {
+    method: "POST",
+    body: { provider: "evolution" },
+  });
+  check(
+    "Sélection fournisseur bloquée en essai",
+    waProviderTrial.status === 403 && waProviderTrial.json?.code === "feature_locked",
+    `${waProviderTrial.status} ${waProviderTrial.text.slice(0, 200)}`,
+  );
+
+  console.log("\n--- Protection webhook Evolution et cron WhatsApp ---");
+  const evoNoSecret = await postRaw("/api/whatsapp/evolution/webhook");
+  check(
+    "Webhook Evolution sans secret refusé",
+    evoNoSecret.status === 401 || evoNoSecret.status === 503,
+    `${evoNoSecret.status} ${evoNoSecret.text.slice(0, 200)}`,
+  );
+  const evoWrongSecret = await postRaw("/api/whatsapp/evolution/webhook?secret=wrong-secret");
+  check(
+    "Webhook Evolution mauvais secret refusé",
+    evolutionWebhookSecret ? evoWrongSecret.status === 401 : [401, 503].includes(evoWrongSecret.status),
+    `${evoWrongSecret.status} ${evoWrongSecret.text.slice(0, 200)}`,
+  );
+  if (evolutionWebhookSecret) {
+    const evoPing = await postRaw(
+      `/api/whatsapp/evolution/webhook?secret=${encodeURIComponent(evolutionWebhookSecret)}`,
+      {
+        body: JSON.stringify({
+          event: "messages.upsert",
+          instance: `instance-inconnue-${suffix}`,
+          data: {
+            key: { remoteJid: "237600000000@s.whatsapp.net", fromMe: false, id: `test-${suffix}` },
+            message: { conversation: "ping" },
+          },
+        }),
+      },
+    );
+    check(
+      "Webhook Evolution secret valide + instance inconnue ignorée",
+      evoPing.status === 200 && evoPing.json?.ok === true && evoPing.json?.processed === 0,
+      `${evoPing.status} ${evoPing.text.slice(0, 200)}`,
+    );
+  }
+  const cronNoSecret = await postRaw("/api/whatsapp/worker/cron");
+  check(
+    "Cron WhatsApp sans secret refusé",
+    cronNoSecret.status === 401 || cronNoSecret.status === 503,
+    `${cronNoSecret.status} ${cronNoSecret.text.slice(0, 200)}`,
+  );
+  const cronWrongSecret = await postRaw("/api/whatsapp/worker/cron", {
+    headers: { "x-cron-secret": "wrong-secret" },
+  });
+  check(
+    "Cron WhatsApp mauvais secret refusé",
+    cronWrongSecret.status === 401 || cronWrongSecret.status === 503,
+    `${cronWrongSecret.status} ${cronWrongSecret.text.slice(0, 200)}`,
+  );
   const waPage = await request("/whatsapp");
   const waRedirectHeader = [302, 303, 307, 308].includes(waPage.status) && /\/abonnement/.test(waPage.headers.get("location") ?? "");
   // En production (rendu streamé), Next.js peut répondre 200 avec la redirection injectée dans le HTML.
@@ -852,6 +927,34 @@ async function main() {
           check("Plan Pro : WhatsApp activé", proBilling.json?.billing?.limits?.whatsappEnabled === true && proBilling.json?.billing?.subscription?.plan === "pro", JSON.stringify(proBilling.json?.billing?.limits));
           const waPro = await request("/api/whatsapp/status");
           check("Statut WhatsApp accessible en Pro", waPro.status === 200, `${waPro.status} ${waPro.text.slice(0, 200)}`);
+          check(
+            "Compte Pro routé vers Evolution API uniquement",
+            waPro.json?.provider === "evolution" &&
+              waPro.json?.isAdmin === false &&
+              Array.isArray(waPro.json?.availableProviders) &&
+              waPro.json.availableProviders.length === 1 &&
+              waPro.json.availableProviders[0] === "evolution" &&
+              typeof waPro.json?.configuredProviders?.evolution === "boolean" &&
+              typeof waPro.json?.configuredProviders?.waaconnect === "boolean",
+            `${waPro.status} ${waPro.text.slice(0, 300)}`,
+          );
+          const waProSelect = await request("/api/whatsapp/provider", {
+            method: "POST",
+            body: { provider: "waaconnect" },
+          });
+          check(
+            "Choix fournisseur refusé aux non-admins",
+            waProSelect.status === 403,
+            `${waProSelect.status} ${waProSelect.text.slice(0, 200)}`,
+          );
+          const waProSessions = await request("/api/whatsapp/sessions");
+          check(
+            "Sessions WaaConnect masquées en Evolution",
+            waProSessions.status === 200 &&
+              Array.isArray(waProSessions.json?.sessions) &&
+              waProSessions.json.sessions.length === 0,
+            `${waProSessions.status} ${waProSessions.text.slice(0, 200)}`,
+          );
 
           await sql.query("UPDATE subscriptions SET current_period_end = now() - interval '1 hour' WHERE user_id = $1", [testUserId]);
           const expiredBilling = await getBilling();

@@ -70,7 +70,11 @@ export default function ProspectsPanel({
 
   const blockers: string[] = [];
   if (!status.configured) {
-    blockers.push("Ajoutez WACONNECT_API_KEY dans .env.local puis redémarrez l'application.");
+    blockers.push(
+      status.provider === "evolution"
+        ? "La connexion Evolution API n'est pas configurée côté serveur (EVOLUTION_API_URL, EVOLUTION_API_KEY)."
+        : "Ajoutez WACONNECT_API_KEY dans .env.local puis redémarrez l'application.",
+    );
   }
   if (!status.session) {
     blockers.push("Créez une session WhatsApp dans l'onglet Configuration.");

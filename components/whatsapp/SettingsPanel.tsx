@@ -24,12 +24,13 @@ import { Alert, Badge, SectionHeading, Spinner, cx } from "@/components/ui";
 import { Field } from "@/components/Field";
 import Modal from "@/components/prospects/Modal";
 import { btnGhost, btnPrimary, btnSecondary, btnSmall, cardBase, inputBase, textareaBase } from "@/lib/ui";
-import type {
-  WhatsAppAvailableSession,
-  WhatsAppPairingCodeResponse,
-  WhatsAppQrResponse,
-  WhatsAppSettings,
-  WhatsAppStatusResponse,
+import {
+  WHATSAPP_PROVIDER_LABELS,
+  type WhatsAppAvailableSession,
+  type WhatsAppPairingCodeResponse,
+  type WhatsAppQrResponse,
+  type WhatsAppSettings,
+  type WhatsAppStatusResponse,
 } from "@/lib/types";
 import {
   DAY_LABELS,
@@ -118,12 +119,18 @@ export default function SettingsPanel({
   }, [status.settings.updatedAt]);
 
   const session = status.session;
+  const providerLabel = WHATSAPP_PROVIDER_LABELS[status.provider];
+  const isEvolution = status.provider === "evolution";
   const hasSession = Boolean(session);
   const waitingQr = Boolean(
     session && (session.status === "CONNECTING" || session.status === "QR_READY"),
   );
 
   const loadAvailableSessions = useCallback(async () => {
+    if (isEvolution) {
+      setAvailableSessions([]);
+      return;
+    }
     setAvailableLoading(true);
     const result = await waFetch<{ sessions: WhatsAppAvailableSession[] }>("/api/whatsapp/sessions");
     setAvailableLoading(false);
@@ -132,11 +139,11 @@ export default function SettingsPanel({
       return;
     }
     setAvailableSessions(result.data.sessions);
-  }, []);
+  }, [isEvolution]);
 
   useEffect(() => {
-    if (status.configured && !hasSession) void loadAvailableSessions();
-  }, [status.configured, hasSession, loadAvailableSessions]);
+    if (status.configured && !hasSession && !isEvolution) void loadAvailableSessions();
+  }, [status.configured, hasSession, isEvolution, loadAvailableSessions]);
 
   /* Interrogation du QR code pendant la connexion. */
   useEffect(() => {
@@ -310,18 +317,35 @@ export default function SettingsPanel({
         <SectionHeading
           id="wa-session-title"
           icon={Smartphone}
-          title="Session WhatsApp (WaaConnect)"
-          description="Créez une session dédiée puis scannez le QR code depuis WhatsApp (Appareils connectés). Le numéro de l'agent doit être différent de votre numéro personnel de responsable."
+          title={`Session WhatsApp (${providerLabel})`}
+          description={
+            isEvolution
+              ? "Créez une instance dédiée à votre compte puis connectez-la par QR code ou code de pairing depuis WhatsApp (Appareils connectés). Le numéro de l'agent doit être différent de votre numéro personnel de responsable."
+              : "Créez une session dédiée puis scannez le QR code depuis WhatsApp (Appareils connectés). Le numéro de l'agent doit être différent de votre numéro personnel de responsable."
+          }
           action={
             <Badge tone={session ? SESSION_TONES[session.status] : "slate"}>{sessionBadge}</Badge>
           }
         />
 
         {!status.configured ? (
-          <Alert tone="warning" title="WaaConnect n'est pas configuré" className="mt-4" icon={KeyRound}>
-            Ajoutez <code className="rounded bg-white/70 px-1.5 py-0.5 text-xs">WACONNECT_API_KEY=wac_…</code> dans
-            le fichier <code className="rounded bg-white/70 px-1.5 py-0.5 text-xs">.env.local</code>, puis
-            redémarrez l&apos;application.
+          <Alert tone="warning" title={`${providerLabel} n'est pas configuré`} className="mt-4" icon={KeyRound}>
+            {isEvolution ? (
+              <>
+                Renseignez{" "}
+                <code className="rounded bg-white/70 px-1.5 py-0.5 text-xs">EVOLUTION_API_URL</code>,{" "}
+                <code className="rounded bg-white/70 px-1.5 py-0.5 text-xs">EVOLUTION_API_KEY</code> et{" "}
+                <code className="rounded bg-white/70 px-1.5 py-0.5 text-xs">EVOLUTION_WEBHOOK_SECRET</code>{" "}
+                côté serveur (.env.local et Netlify), puis redémarrez l&apos;application.
+              </>
+            ) : (
+              <>
+                Ajoutez{" "}
+                <code className="rounded bg-white/70 px-1.5 py-0.5 text-xs">WACONNECT_API_KEY=wac_…</code> dans
+                le fichier <code className="rounded bg-white/70 px-1.5 py-0.5 text-xs">.env.local</code>, puis
+                redémarrez l&apos;application.
+              </>
+            )}
           </Alert>
         ) : null}
 
@@ -332,14 +356,20 @@ export default function SettingsPanel({
                 <QrCode className="h-4 w-4" aria-hidden="true" />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-slate-900">Aucune session enregistrée</p>
+                <p className="text-sm font-semibold text-slate-900">
+                  {isEvolution ? "Aucune instance enregistrée" : "Aucune session enregistrée"}
+                </p>
                 <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                  La session relie l&apos;agent à un numéro WhatsApp via WaaConnect. Elle est créée dans
-                  votre compte WaaConnect, puis vous scannez le QR code affiché pour connecter le numéro.
+                  {isEvolution
+                    ? "L'instance dédiée relie l'agent à un numéro WhatsApp via Evolution API. Elle est créée automatiquement pour votre compte, puis vous scannez le QR code affiché (ou utilisez un code de pairing) pour connecter le numéro."
+                    : "La session relie l'agent à un numéro WhatsApp via WaaConnect. Elle est créée dans votre compte WaaConnect, puis vous scannez le QR code affiché pour connecter le numéro."}
                 </p>
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
                   <div className="min-w-0 flex-1">
-                    <Field label="Nom de la session" htmlFor="wa-session-name">
+                    <Field
+                      label={isEvolution ? "Nom de l'instance" : "Nom de la session"}
+                      htmlFor="wa-session-name"
+                    >
                       <input
                         id="wa-session-name"
                         type="text"
@@ -358,7 +388,7 @@ export default function SettingsPanel({
                     className={btnPrimary}
                   >
                     {sessionBusy ? <Spinner /> : <QrCode className="h-4 w-4" aria-hidden="true" />}
-                    Créer la session
+                    {isEvolution ? "Créer l'instance WhatsApp" : "Créer la session"}
                   </button>
                 </div>
                 {sessionError ? (
@@ -368,7 +398,7 @@ export default function SettingsPanel({
                   </p>
                 ) : null}
 
-                {status.configured && availableSessions.length > 0 ? (
+                {!isEvolution && status.configured && availableSessions.length > 0 ? (
                   <div className="mt-5 border-t border-slate-200 pt-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-xs font-bold text-slate-900">
@@ -446,7 +476,7 @@ export default function SettingsPanel({
                     title={
                       status.settings.enabled
                         ? "Désactivez et enregistrez l'agent avant de supprimer la session."
-                        : "Supprimer définitivement la session côté WaaConnect et détacher l'application."
+                        : `Supprimer définitivement la session côté ${providerLabel} et détacher l'application.`
                     }
                     className={cx(btnGhost, btnSmall, "text-rose-600 hover:bg-rose-50 hover:text-rose-700")}
                   >
@@ -515,7 +545,9 @@ export default function SettingsPanel({
                       Alternative au QR code : code de pairing
                     </p>
                     <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-                      WaaConnect peut générer un code à 8 caractères à saisir dans WhatsApp à la place du scan.
+                      {isEvolution
+                        ? "Evolution API permet de générer un code de pairing à saisir dans WhatsApp à la place du scan."
+                        : "WaaConnect peut générer un code à 8 caractères à saisir dans WhatsApp à la place du scan."}{" "}
                       Utilisez le numéro du téléphone dédié à l&apos;agent (format international recommandé).
                     </p>
                     <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -922,7 +954,7 @@ export default function SettingsPanel({
           if (!deletingSession) setConfirmDelete(false);
         }}
         title="Supprimer la session WhatsApp ?"
-        subtitle="La session sera supprimée définitivement dans WaaConnect et l'application sera détachée."
+        subtitle={`La session sera supprimée définitivement dans ${providerLabel} et l'application sera détachée.`}
         maxWidth="max-w-md"
         footer={
           <div className="flex flex-wrap justify-end gap-2">
@@ -947,9 +979,9 @@ export default function SettingsPanel({
         }
       >
         <p className="text-sm leading-relaxed text-slate-600">
-          Le numéro WhatsApp sera déconnecté de WaaConnect. Vous pourrez ensuite créer une nouvelle session
-          (ou rattacher une autre session existante) et scanner un nouveau QR code. L&apos;historique des
-          conversations est conservé.
+          Le numéro WhatsApp sera déconnecté de {providerLabel}. Vous pourrez ensuite créer une nouvelle
+          session{isEvolution ? "" : " (ou rattacher une autre session existante)"} et scanner un nouveau QR
+          code. L&apos;historique des conversations est conservé.
         </p>
       </Modal>
 

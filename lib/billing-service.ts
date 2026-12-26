@@ -1,5 +1,6 @@
 import { query, nowIso } from "./db";
 import { BillingError, PLANS, isPlanSlug, type PlanLimits, type PlanSlug } from "./billing";
+import { isWhatsAppAdminEmail } from "./whatsapp/access";
 
 export type SubscriptionRow = {
   id: number | string;
@@ -333,8 +334,17 @@ export async function assertJ360SearchAllowed(userId: string, page: number): Pro
   return null;
 }
 
-/** WhatsApp IA réservé aux offres qui l'incluent (et à une éventuelle liste blanche d'e-mails). */
+/** WhatsApp IA réservé aux offres qui l'incluent, avec accès illimité pour les administrateurs. */
 export async function assertWhatsAppAccess(userId: string): Promise<void> {
+  const accountRows = await query<{ email: string | null }>(
+    "SELECT email FROM app_users WHERE id = $1 LIMIT 1",
+    [userId],
+  );
+  const email = (accountRows[0]?.email ?? "").trim().toLowerCase();
+  if (isWhatsAppAdminEmail(email)) {
+    // Accès administrateur : sans condition d'abonnement ni liste blanche.
+    return;
+  }
   const subscription = await assertActiveSubscription(userId);
   const plan = planOf(subscription);
   if (!plan.whatsappEnabled) {
@@ -348,19 +358,12 @@ export async function assertWhatsAppAccess(userId: string): Promise<void> {
     .split(",")
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
-  if (allowlist.length > 0) {
-    const rows = await query<{ email: string | null }>(
-      "SELECT email FROM app_users WHERE id = $1 LIMIT 1",
-      [userId],
+  if (allowlist.length > 0 && !allowlist.includes(email)) {
+    throw new BillingError(
+      "L'agent WhatsApp IA est en accès restreint pour le moment.",
+      403,
+      "feature_locked",
     );
-    const email = (rows[0]?.email ?? "").toLowerCase();
-    if (!allowlist.includes(email)) {
-      throw new BillingError(
-        "L'agent WhatsApp IA est en accès restreint pour le moment.",
-        403,
-        "feature_locked",
-      );
-    }
   }
 }
 

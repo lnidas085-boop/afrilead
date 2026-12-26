@@ -8,7 +8,7 @@ import WhatsAppClient from "@/components/whatsapp/WhatsAppClient";
 export const metadata = {
   title: "WhatsApp IA — AfriLead",
   description:
-    "Agent WhatsApp autonome via WaaConnect : sélection manuelle des prospects, conversation sans invention, alertes leads chauds et prise de rendez-vous encadrée.",
+    "Agent WhatsApp autonome via Evolution API (et WaaConnect pour l'administrateur) : sélection manuelle des prospects, conversation sans invention, alertes leads chauds et prise de rendez-vous encadrée.",
 };
 
 export default async function WhatsAppPage() {

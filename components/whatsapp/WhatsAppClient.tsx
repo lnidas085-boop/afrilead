@@ -16,10 +16,12 @@ import {
 } from "lucide-react";
 import { Alert, Badge, PageHeader, Skeleton, Spinner, cx } from "@/components/ui";
 import { btnSecondary, btnSmall, cardBase } from "@/lib/ui";
-import type {
-  WhatsAppAlert,
-  WhatsAppConversationListResponse,
-  WhatsAppStatusResponse,
+import {
+  WHATSAPP_PROVIDER_LABELS,
+  type WhatsAppAlert,
+  type WhatsAppConversationListResponse,
+  type WhatsAppProvider,
+  type WhatsAppStatusResponse,
 } from "@/lib/types";
 import SettingsPanel from "./SettingsPanel";
 import ProspectsPanel from "./ProspectsPanel";
@@ -98,6 +100,8 @@ export default function WhatsAppClient() {
   const [statusError, setStatusError] = useState<string | null>(null);
   const [probeBusy, setProbeBusy] = useState(false);
   const [probeResult, setProbeResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [providerBusy, setProviderBusy] = useState(false);
+  const [providerError, setProviderError] = useState<string | null>(null);
 
   const [tab, setTab] = useState<TabKey>("config");
 
@@ -141,15 +145,36 @@ export default function WhatsAppClient() {
     if (!result.ok || !result.data) {
       setProbeResult({
         ok: false,
-        message: result.error ?? "Impossible de tester la connexion WaaConnect.",
+        message: result.error ?? "Impossible de tester la connexion du fournisseur WhatsApp.",
       });
       return;
     }
     setStatus(result.data);
     setStatusError(null);
     setStatusLoading(false);
-    setProbeResult(result.data.probe ?? { ok: false, message: "Aucune réponse de WaaConnect." });
+    setProbeResult(
+      result.data.probe ?? { ok: false, message: "Aucune réponse du fournisseur WhatsApp." },
+    );
   }, []);
+
+  const selectProvider = async (provider: WhatsAppProvider) => {
+    if (!status || status.provider === provider) return;
+    setProviderBusy(true);
+    setProviderError(null);
+    setProbeResult(null);
+    const result = await waFetch<WhatsAppStatusResponse>("/api/whatsapp/provider", {
+      method: "POST",
+      body: JSON.stringify({ provider }),
+    });
+    setProviderBusy(false);
+    if (!result.ok || !result.data) {
+      setProviderError(result.error ?? "Impossible de changer de fournisseur WhatsApp.");
+      return;
+    }
+    setStatus(result.data);
+    setStatusError(null);
+    setStatusLoading(false);
+  };
 
   useEffect(() => {
     void refreshStatus();
@@ -191,6 +216,7 @@ export default function WhatsAppClient() {
 
   const openAlerts = conversations.alerts.filter((alert) => !alert.acknowledgedAt);
   const session = status?.session ?? null;
+  const providerLabel = status ? WHATSAPP_PROVIDER_LABELS[status.provider] : "fournisseur";
   const needsAttentionCount = conversations.conversations.filter(
     (item) => item.status === "needs_human",
   ).length;
@@ -220,7 +246,7 @@ export default function WhatsAppClient() {
         eyebrow="Agent WhatsApp autonome"
         title="WhatsApp IA"
         stackUntilXl
-        description="Vous sélectionnez les prospects, l'agent engage la conversation à partir de votre profil — sans rien inventer —, argumente, détecte les leads chauds et vous alerte. Aucune prise de rendez-vous n'est possible sans autorisation explicite. L'agent fonctionne uniquement tant que l'application locale est ouverte."
+        description="Vous sélectionnez les prospects, l'agent engage la conversation à partir de votre profil — sans rien inventer —, argumente, détecte les leads chauds et vous alerte. Aucune prise de rendez-vous n'est possible sans autorisation explicite. Le traitement des messages dépend du fournisseur actif (webhook et tâches planifiées pour Evolution API, moteur local pour WaaConnect)."
         actions={
           <>
             <button
@@ -230,7 +256,7 @@ export default function WhatsAppClient() {
               className={btnSecondary}
             >
               {probeBusy ? <Spinner /> : <Cpu className="h-4 w-4" aria-hidden="true" />}
-              Tester WaaConnect
+              Tester {providerLabel}
             </button>
             <button
               type="button"
@@ -275,10 +301,49 @@ export default function WhatsAppClient() {
         </Alert>
       ) : (
         <>
+          {status.isAdmin && status.availableProviders.length > 1 ? (
+            <div className={cx(cardBase, "flex flex-wrap items-center justify-between gap-3 p-3")}>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900">Fournisseur WhatsApp (accès administrateur)</p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Chaque fournisseur conserve sa propre session. Les conversations et réglages sont partagés.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {status.availableProviders.map((provider) => {
+                  const active = status.provider === provider;
+                  return (
+                    <button
+                      key={provider}
+                      type="button"
+                      onClick={() => void selectProvider(provider)}
+                      disabled={providerBusy || active}
+                      aria-pressed={active}
+                      className={cx(
+                        "rounded-xl px-3 py-1.5 text-xs font-semibold ring-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 disabled:cursor-default",
+                        active
+                          ? "bg-slate-900 text-white ring-slate-900"
+                          : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50 disabled:opacity-60",
+                      )}
+                    >
+                      {WHATSAPP_PROVIDER_LABELS[provider]}
+                      {status.configuredProviders[provider] ? "" : " (non configuré)"}
+                    </button>
+                  );
+                })}
+              </div>
+              {providerError ? (
+                <p className="w-full text-xs font-medium text-rose-700" role="alert">
+                  {providerError}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
           {/* Bandeau d'état synthétique */}
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone={status.configured ? "emerald" : "amber"} icon={Sparkles}>
-              {status.configured ? "WaaConnect configuré" : "WaaConnect non configuré"}
+              {status.configured ? `${providerLabel} configuré` : `${providerLabel} non configuré`}
             </Badge>
             <Badge tone={session ? SESSION_TONES[session.status] : "slate"} icon={Smartphone}>
               {session ? `${SESSION_LABELS[session.status]}${session.phone ? ` · +${session.phone}` : ""}` : "Aucune session"}
@@ -310,7 +375,7 @@ export default function WhatsAppClient() {
           {probeResult ? (
             <Alert
               tone={probeResult.ok ? "success" : "warning"}
-              title={probeResult.ok ? "Test WaaConnect réussi" : "Test WaaConnect en échec"}
+              title={probeResult.ok ? `Test ${providerLabel} réussi` : `Test ${providerLabel} en échec`}
               action={
                 <button
                   type="button"
@@ -438,7 +503,7 @@ export default function WhatsAppClient() {
           ) : null}
 
           {tab === "config" ? (
-            <SettingsPanel status={status} onStatusRefresh={refreshStatus} />
+            <SettingsPanel key={status.provider} status={status} onStatusRefresh={refreshStatus} />
           ) : tab === "prospects" ? (
             <ProspectsPanel
               status={status}

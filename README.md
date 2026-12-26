@@ -18,7 +18,7 @@ AfriLead est un **SaaS multi-utilisateurs hébergé dans le cloud** : chaque com
 - **Rédaction assistée** : l'IA rédige email et message WhatsApp à partir du profil, des instructions et de la fiche prospect, **sans rien inventer**. Envoi toujours manuel (`mailto:` / `wa.me`).
 - **Assistant IA — Nova** (`/assistant`) : chat avec historique par utilisateur, réponses fondées sur vos données, brouillons enregistrés automatiquement.
 - **Recherche de prospects** (`/recherche`) : cadrage du brief, interrogation de **Google Maps, Web, Facebook et LinkedIn via Apify**, dédoublonnage, qualification, import manuel des candidats retenus.
-- **Agent WhatsApp autonome** (`/whatsapp`, via **WaaConnect**) : sélection de prospects, premier message, conversation, relances encadrées, détection des leads chauds et alertes sur le WhatsApp du responsable. Prise de rendez-vous désactivée par défaut.
+- **Agent WhatsApp autonome** (`/whatsapp`, via **Evolution API** pour les comptes Pro/Business, **WaaConnect** en accès administrateur illimité) : sélection de prospects, premier message, conversation, relances encadrées, détection des leads chauds et alertes sur le WhatsApp du responsable. Connexion par QR code ou code de pairing, une instance Evolution par utilisateur. Prise de rendez-vous désactivée par défaut.
 - **Appels d'offres** (`/appels-offres`) : recherche **BOAMP** (France), **Banque mondiale** et publications sociales, puis analyse du **PDF du dossier de consultation** avec checklist de préparation. Les champs absents sont affichés « Non trouvé ».
 - **Abonnement & crédits** (`/abonnement`) : suivi de l'offre et des quotas, choix mensuel/annuel, paiement Mobile Money SasPay, vérification du paiement avant activation, relance en cas d'échec. L'agent WhatsApp IA est réservé aux offres Pro et Business.
 
@@ -45,7 +45,7 @@ Consommation des **crédits IA** : 1 brouillon = 1 crédit, 1 message Nova = 1 c
 | Authentification | Neon Auth (`@neon/auth`), routes `/api/auth/*` + `proxy.ts` |
 | IA | FreeModel (principal) + Arena (secours), API compatible OpenAI |
 | Recherche | Apify (acteurs Google Maps / Web / Facebook / LinkedIn) |
-| WhatsApp | WaaConnect (service cloud) |
+| WhatsApp | Evolution API v2 (webhook + tâches planifiées, un compte = une instance) ; WaaConnect en accès administrateur |
 | Paiements | SasPay Mobile Money (Cameroun : MTN MoMo / Orange Money) |
 | CI / code | GitHub `lnidas085-boop/afrilead` |
 
@@ -78,7 +78,12 @@ Copiez `.env.example` en `.env.local` pour le développement local. En productio
 | `FIRECRAWL_API_KEY` | Clé Firecrawl pour l'enrichissement web de la fiche prospect (résumé d'activités) |
 | `J360_EMAIL` | E-mail du compte J360 utilisé côté serveur pour la recherche d'appels d'offres (Cameroun et Afrique) |
 | `J360_PASSWORD` | Mot de passe du compte J360 (usage serveur uniquement, jamais exposé au navigateur) |
-| `WACONNECT_API_KEY` | Clé WaaConnect pour l'agent WhatsApp |
+| `EVOLUTION_API_URL` | URL de base de l'instance Evolution API auto-hébergée (ex. `https://evolution-api-production-31ebd456.up.railway.app`) |
+| `EVOLUTION_API_KEY` | Clé globale `apikey` d'Evolution API (usage serveur uniquement) |
+| `EVOLUTION_WEBHOOK_SECRET` | Secret long et aléatoire protégeant le webhook public `POST /api/whatsapp/evolution/webhook?secret=...` |
+| `WHATSAPP_CRON_SECRET` | Secret du cron de traitement WhatsApp (`POST /api/whatsapp/worker/cron`, en-tête `x-cron-secret` ou `?secret=`) |
+| `WHATSAPP_ADMIN_EMAILS` | E-mails administrateurs séparés par des virgules (défaut : `paolanguiamba12@gmail.com`) : accès WaaConnect + Evolution, sans abonnement ni plafonds |
+| `WACONNECT_API_KEY` | Clé WaaConnect pour l'agent WhatsApp (accès administrateur uniquement) |
 | `SASPAY_API_KEY` | Clé API SasPay côté serveur : `sk_test_...` (sandbox) en développement, `sk_live_...` en production |
 | `SASPAY_WEBHOOK_SECRET` | Secret de signature du webhook SasPay (affiché une seule fois à la création dans le tableau de bord) |
 | `APP_URL` | URL publique de l'application, sans `/` final (défaut : `https://afrilead.netlify.app`) ; utilisée pour `return_url` du checkout |
@@ -108,7 +113,7 @@ node scripts/test-billing.mjs   # abonnements, quotas, SasPay sandbox, webhook s
 
 Le script `test-api.mjs` crée un compte jetable, vérifie l'isolation des données (0 prospect pour un nouveau compte), le CRUD profil/instructions/prospects/brouillons, le chat, la recherche, le statut IA, puis supprime ses données via l'API.
 
-Le script `test-billing.mjs` vérifie l'essai de 7 jours, le blocage WhatsApp, les quotas et réponses `402` (prospects, brouillons, enrichissements, chat, Apify, J360), le checkout hébergé SasPay (session `checkout_url`, montants décimaux, téléphone `+237`, `fee_charge_mode: "DEDUCTED"`), l'activation idempotente après `GET /payments/{id}/verify/`, la signature/tolérance d'horodatage du webhook et les cas d'annulation/attente. Il refuse de créer un paiement réel et supprime son compte de test à la fin.
+Le script `test-billing.mjs` vérifie l'essai de 7 jours, le blocage WhatsApp (essai, Solo, sélection de fournisseur refusée aux non-admins), l'exposition d'Evolution API comme fournisseur unique des comptes Pro, la protection du webhook Evolution et du cron WhatsApp, les quotas et réponses `402` (prospects, brouillons, enrichissements, chat, Apify, J360), le checkout hébergé SasPay (session `checkout_url`, montants décimaux, téléphone `+237`, `fee_charge_mode: "DEDUCTED"`), l'activation idempotente après `GET /payments/{id}/verify/`, la signature/tolérance d'horodatage du webhook et les cas d'annulation/attente. Il refuse de créer un paiement réel et supprime son compte de test à la fin.
 
 ## Déploiement
 
@@ -127,6 +132,14 @@ Le script `test-billing.mjs` vérifie l'essai de 7 jours, le blocage WhatsApp, l
 2. Créez un webhook pointant vers `https://afrilead.netlify.app/api/billing/webhook`, abonnez-le aux événements `transaction.success`, `transaction.failed`, `transaction.cancelled` et `webhook.test`.
 3. Copiez le `signing_secret` affiché à la création (il n'est plus jamais réaffiché) dans la variable Netlify `SASPAY_WEBHOOK_SECRET`.
 4. Ajoutez `SASPAY_API_KEY` avec la clé **live** `sk_live_...` et `APP_URL=https://afrilead.netlify.app` dans Netlify, puis redéployez. Ne mettez jamais une clé `sk_test_...` en production.
+
+### Evolution API (production)
+
+1. Définissez dans Netlify `EVOLUTION_API_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_WEBHOOK_SECRET`, `WHATSAPP_CRON_SECRET`, `WHATSAPP_ADMIN_EMAILS` et `APP_URL=https://afrilead.netlify.app`, puis redéployez. Les secrets restent côté serveur.
+2. Le webhook public est `POST https://afrilead.netlify.app/api/whatsapp/evolution/webhook?secret=<EVOLUTION_WEBHOOK_SECRET>`. Chaque instance créée depuis `/whatsapp` configure automatiquement ce webhook (événements `MESSAGES_UPSERT` et `CONNECTION_UPDATE`) ; le secret est vérifié en temps constant.
+3. La tâche planifiée `netlify/functions/whatsapp-worker.mjs` appelle toutes les minutes `POST https://afrilead.netlify.app/api/whatsapp/worker/cron` avec l'en-tête `x-cron-secret: <WHATSAPP_CRON_SECRET>` pour traiter les réponses en attente (le webhook déclenche aussi un traitement immédiat après chaque message). En développement local, le worker intégré s'en charge automatiquement.
+4. Un compte non administrateur est toujours routé vers Evolution API (une instance `afrilead-<hash>` par utilisateur, QR code ou code de pairing). Les comptes administrateurs (`WHATSAPP_ADMIN_EMAILS`) choisissent leur fournisseur dans `/whatsapp` ; leurs sessions WaaConnect et Evolution sont stockées séparément, et ils ne sont soumis ni à l'abonnement ni aux plafonds quotidiens.
+5. Le compte admin doit exister dans `app_users` avec exactement l'e-mail configuré (par défaut `paolanguiamba12@gmail.com`).
 
 ### Données & administration
 
@@ -148,6 +161,7 @@ Quand les identifiants Google seront disponibles :
 - Les secrets vivent uniquement dans `.env.local` (ignoré par Git) et dans Netlify.
 - Paiement SasPay : la clé API reste côté serveur ; le montant est envoyé en chaîne décimale ; le paiement passe par une **session de checkout hébergée** SasPay (`POST /checkout-sessions/`, redirection vers `checkout_url`, retour sur `/abonnement`) suivie par polling (`GET /checkout-sessions/{id}/status/` puis `GET /payments/{payment_id}/verify/`). L'endpoint de session hébergée n'accepte pas `Idempotency-Key` (chaque appel crée une session distincte, sans débit tant qu'elle n'est pas payée) ; les appels softpay historiques conservent leur `Idempotency-Key`. L'abonnement n'est activé qu'après `GET /payments/{payment_id}/verify/` confirmé `SUCCESS` avec montant et devise identiques à l'intention. Le webhook vérifie la signature HMAC SHA-256 (`timestamp.body` brut), rejette les horodatages de plus de 300 secondes et revérifie toujours le paiement côté SasPay avant activation (traitement idempotent).
 - L'agent WhatsApp n'envoie jamais de réponse de secours rédigée par des règles locales si l'IA est indisponible : la conversation passe en « intervention humaine requise ».
+- Webhook Evolution : secret vérifié en temps constant ; les événements entrants ne sont traités que si le fournisseur actif résolu du compte est `evolution` (sinon ils sont ignorés pour éviter tout envoi via WaaConnect). Cron protégé par `WHATSAPP_CRON_SECRET` (comparaison en temps constant).
 
 ## Structure utile
 
@@ -168,7 +182,7 @@ lib/
   db.ts                   client Neon + helpers
   repo.ts                 dépôts PostgreSQL (profil, prospects, brouillons, chat…)
   research/               agent de recherche Apify + dépôts + service
-  whatsapp/               agent, service, worker, dépôts, client WaaConnect
+  whatsapp/               agent, service, worker, dépôts, client WaaConnect, client Evolution, accès admin
   tenders/                appels d'offres BOAMP / Banque mondiale / social + PDF
 proxy.ts                  protection des pages et API
 instrumentation.ts        démarrage du worker WhatsApp

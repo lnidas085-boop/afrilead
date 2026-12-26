@@ -16,9 +16,12 @@ import {
   getWaaIncoming,
   getWaaSessionStatus,
   isWaaConnectConfigured,
-  sendWaaText,
   type WaaIncomingMessage,
 } from "./client";
+import {
+  getEvolutionConnectionState,
+  isEvolutionConfigured,
+} from "./evolution";
 import {
   cancelPendingJobs,
   claimNextDueJob,
@@ -52,7 +55,7 @@ import {
   type ConversationRow,
   type JobRow,
 } from "./repo";
-import { queueOwnerAlert } from "./service";
+import { queueOwnerAlert, sendWhatsAppTextForSettings } from "./service";
 import {
   formatInTimezone,
   generateAvailableSlots,
@@ -364,6 +367,11 @@ async function proactiveDelay(
   if (isQuietHour(now, tz, settings.quietStartHour, settings.quietEndHour)) {
     return nextAllowedProactiveTime(now, tz, settings.quietStartHour, settings.quietEndHour);
   }
+  if (settings.isAdmin) {
+    // Accès administrateur illimité : pas de plafond quotidien de messages proactifs.
+    void conversationId;
+    return null;
+  }
   const { start, end } = localDayRange(now, tz);
   const sentToday = await countOutboundByKind(userId, start.toISOString(), end.toISOString(), ["initial", "followup"]);
   if (sentToday >= settings.dailyMessageLimit) {
@@ -392,7 +400,7 @@ async function sendAgentMessage(userId: string, input: {
   });
   const typingMs = Math.max(700, Math.min(3000, Math.round(text.length * 18)));
   try {
-    const sent = await sendWaaText(settings.sessionId, conversation.remote_jid, text, { typingMs });
+    const sent = await sendWhatsAppTextForSettings(settings, conversation.remote_jid, text, { typingMs });
     await updateOutboundMessage(userId, messageId, { status: "sent", waMessageId: sent.id || null, error: null });
   } catch (error) {
     const detail = error instanceof Error ? error.message : "Envoi impossible.";
@@ -773,7 +781,7 @@ async function processOwnerAlertJob(
   }
   const message = typeof payload.message === "string" ? payload.message : alert.summary;
   try {
-    await sendWaaText(settings.sessionId, settings.ownerPhone, message, { typingMs: 0 });
+    await sendWhatsAppTextForSettings(settings, settings.ownerPhone, message, { typingMs: 0 });
     await updateAlertStatus(userId, alert.id, { status: "sent", sentAt: new Date().toISOString(), error: null });
     await completeJob(userId, Number(job.id));
   } catch (error) {
@@ -845,16 +853,30 @@ async function recoverStaleRunningJobs(userId: string): Promise<void> {
   }
 }
 
-async function refreshSessionIfDue(userId: string): Promise<boolean> {
+async function refreshSessionIfDue(userId: string, settings: WhatsAppSettings): Promise<boolean> {
   const row = await getWhatsAppSettingsRow(userId);
-  if (!row.session_id) return false;
-  const checked = row.session_checked_at ? Date.parse(row.session_checked_at) : NaN;
+  if (!settings.sessionId) return false;
+  const isEvolution = settings.provider === "evolution";
+  const checkedAt = isEvolution ? row.evolution_checked_at : row.session_checked_at;
+  const cachedState = (isEvolution ? row.evolution_state : row.session_state) === "CONNECTED";
+  const checked = checkedAt ? Date.parse(checkedAt) : NaN;
   if (Number.isFinite(checked) && Date.now() - checked < SESSION_REFRESH_MS) {
-    return row.session_state === "CONNECTED";
+    return cachedState;
   }
   try {
-    const live = await getWaaSessionStatus(row.session_id);
-    await updateWhatsAppSessionState(userId, {
+    if (isEvolution) {
+      const live = await getEvolutionConnectionState(settings.sessionId);
+      const displayName = live.name && live.name !== settings.sessionId ? live.name : undefined;
+      await updateWhatsAppSessionState(userId, "evolution", {
+        state: live.status,
+        phone: live.phone || undefined,
+        name: displayName,
+        error: live.lastError,
+      });
+      return live.status === "CONNECTED";
+    }
+    const live = await getWaaSessionStatus(settings.sessionId);
+    await updateWhatsAppSessionState(userId, "waaconnect", {
       state: live.status,
       phone: live.phone || undefined,
       name: live.name || undefined,
@@ -863,11 +885,11 @@ async function refreshSessionIfDue(userId: string): Promise<boolean> {
     return live.status === "CONNECTED";
   } catch (error) {
     if (error instanceof WhatsAppError && (error.status === 401 || error.status === 403 || error.status === 404)) {
-      await updateWhatsAppSessionState(userId, { state: "ERROR", error: error.message });
+      await updateWhatsAppSessionState(userId, settings.provider, { state: "ERROR", error: error.message });
       return false;
     }
     // Erreur réseau passagère : on conserve l'état précédent et on réessaiera.
-    return row.session_state === "CONNECTED";
+    return cachedState;
   }
 }
 
@@ -877,7 +899,7 @@ async function pollIncoming(userId: string, settings: WhatsAppSettings): Promise
     items = await getWaaIncoming(settings.sessionId, { limit: 100, waitMs: 0, consume: true });
   } catch (error) {
     if (error instanceof WhatsAppError && (error.status === 401 || error.status === 403 || error.status === 404)) {
-      await updateWhatsAppSessionState(userId, { state: "ERROR", error: error.message });
+      await updateWhatsAppSessionState(userId, "waaconnect", { state: "ERROR", error: error.message });
     }
     return;
   }
@@ -909,23 +931,27 @@ async function processDueJobs(userId: string, maxJobs = 5): Promise<void> {
   }
 }
 
-/** Un cycle complet pour un utilisateur (entrants + tâches). */
+/** Un cycle complet pour un utilisateur (entrants WaaConnect + tâches en attente). */
 export async function runWhatsAppWorkerTickForUser(userId: string): Promise<void> {
   const settings = await getWhatsAppSettings(userId);
-  if (!isWaaConnectConfigured() || !settings.enabled || !settings.sessionId) return;
+  if (!settings.enabled || !settings.sessionId) return;
+  const providerReady =
+    settings.provider === "evolution" ? isEvolutionConfigured() : isWaaConnectConfigured();
+  if (!providerReady) return;
   await recoverStaleRunningJobs(userId);
-  const connected = await refreshSessionIfDue(userId);
+  const connected = await refreshSessionIfDue(userId, settings);
   if (!connected) return;
-  await pollIncoming(userId, settings);
+  // Evolution API pousse les messages via webhook ; WaaConnect nécessite un polling.
+  if (settings.provider === "waaconnect") await pollIncoming(userId, settings);
   const latestSettings = await getWhatsAppSettings(userId);
-  if (!latestSettings.enabled) return;
+  if (!latestSettings.enabled || !latestSettings.sessionId) return;
+  if (latestSettings.provider !== settings.provider) return;
   await processDueJobs(userId, 5);
 }
 
-/** Un cycle complet pour tous les utilisateurs configurés — utilisé par la boucle. */
+/** Un cycle complet pour tous les utilisateurs configurés — utilisé par la boucle et le cron. */
 export async function runWhatsAppWorkerTick(): Promise<void> {
   await touchWhatsAppHeartbeat();
-  if (!isWaaConnectConfigured()) return;
   const userIds = await listWhatsAppWorkerUserIds();
   for (const userId of userIds) {
     try {
@@ -983,7 +1009,8 @@ export async function getWhatsAppWorkerHealth(userId: string): Promise<{
   const settings = await getWhatsAppSettings(userId);
   const ai = await getPublicAiStatus();
   return {
-    configured: isWaaConnectConfigured(),
+    configured:
+      settings.provider === "evolution" ? isEvolutionConfigured() : isWaaConnectConfigured(),
     ai: ai.configured,
     enabled: settings.enabled,
     sessionConfigured: Boolean(settings.sessionId),

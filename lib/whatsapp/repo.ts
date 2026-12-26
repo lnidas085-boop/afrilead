@@ -5,21 +5,30 @@ import type {
   WhatsAppConversationStatus,
   WhatsAppConversationSummary,
   WhatsAppMessage,
+  WhatsAppProvider,
   WhatsAppSessionState,
   WhatsAppSettings,
   WhatsAppTemperature,
 } from "../types";
+import { getWhatsAppAccessContext } from "./access";
 
 /* --------------------------------- Réglages -------------------------------- */
 
 export type SettingsRow = {
   user_id: string;
+  provider: string;
   session_id: string;
   session_name: string;
   session_phone: string;
   session_state: string;
   session_error: string | null;
   session_checked_at: string | null;
+  evolution_instance: string;
+  evolution_name: string;
+  evolution_phone: string;
+  evolution_state: string;
+  evolution_error: string | null;
+  evolution_checked_at: string | null;
   owner_phone: string;
   enabled: boolean;
   custom_prompt: string;
@@ -40,9 +49,10 @@ export type SettingsRow = {
 
 type RawSettingsRow = Omit<
   SettingsRow,
-  "session_checked_at" | "updated_at"
+  "session_checked_at" | "evolution_checked_at" | "updated_at"
 > & {
   session_checked_at: Date | string | null;
+  evolution_checked_at: Date | string | null;
   updated_at: Date | string;
 };
 
@@ -53,6 +63,7 @@ function mapSettingsRow(row: RawSettingsRow): SettingsRow {
     appointments_enabled: Boolean(row.appointments_enabled),
     followups_enabled: Boolean(row.followups_enabled),
     session_checked_at: toIsoOrNull(row.session_checked_at),
+    evolution_checked_at: toIsoOrNull(row.evolution_checked_at),
     updated_at: toIso(row.updated_at),
   };
 }
@@ -66,12 +77,20 @@ function parseDays(raw: string): number[] {
   return unique.length > 0 ? unique : [1, 2, 3, 4, 5];
 }
 
-function mapSettings(row: SettingsRow): WhatsAppSettings {
+/** Construit les réglages exposés pour le fournisseur actif (sessions séparées). */
+export function settingsFromRow(
+  row: SettingsRow,
+  provider: WhatsAppProvider,
+  isAdmin: boolean,
+): WhatsAppSettings {
+  const isEvolution = provider === "evolution";
   return {
+    provider,
+    isAdmin,
     enabled: Boolean(row.enabled),
-    sessionId: row.session_id,
-    sessionName: row.session_name,
-    sessionPhone: row.session_phone,
+    sessionId: isEvolution ? row.evolution_instance : row.session_id,
+    sessionName: isEvolution ? row.evolution_name : row.session_name,
+    sessionPhone: isEvolution ? row.evolution_phone : row.session_phone,
     ownerPhone: row.owner_phone,
     customPrompt: row.custom_prompt,
     appointmentsEnabled: Boolean(row.appointments_enabled),
@@ -106,8 +125,50 @@ export async function getWhatsAppSettingsRow(userId: string): Promise<SettingsRo
   return mapSettingsRow(rows[0]);
 }
 
+export async function getWhatsAppSettingsRowByEvolutionInstance(
+  instance: string,
+): Promise<SettingsRow | null> {
+  const rows = await query<RawSettingsRow>(
+    "SELECT * FROM whatsapp_settings WHERE evolution_instance = $1 LIMIT 1",
+    [instance],
+  );
+  return rows[0] ? mapSettingsRow(rows[0]) : null;
+}
+
 export async function getWhatsAppSettings(userId: string): Promise<WhatsAppSettings> {
-  return mapSettings(await getWhatsAppSettingsRow(userId));
+  const row = await getWhatsAppSettingsRow(userId);
+  const access = await getWhatsAppAccessContext(userId, row.provider);
+  return settingsFromRow(row, access.provider, access.isAdmin);
+}
+
+/** Réglages complets + contexte d'accès (fournisseur résolu) en une seule lecture. */
+export async function getWhatsAppSettingsContext(userId: string): Promise<{
+  row: SettingsRow;
+  provider: WhatsAppProvider;
+  isAdmin: boolean;
+  availableProviders: WhatsAppProvider[];
+  settings: WhatsAppSettings;
+}> {
+  const row = await getWhatsAppSettingsRow(userId);
+  const access = await getWhatsAppAccessContext(userId, row.provider);
+  return {
+    row,
+    provider: access.provider,
+    isAdmin: access.isAdmin,
+    availableProviders: access.availableProviders,
+    settings: settingsFromRow(row, access.provider, access.isAdmin),
+  };
+}
+
+export async function setWhatsAppProvider(
+  userId: string,
+  provider: WhatsAppProvider,
+): Promise<void> {
+  await getWhatsAppSettingsRow(userId);
+  await query(
+    "UPDATE whatsapp_settings SET provider = $2, updated_at = $3 WHERE user_id = $1",
+    [userId, provider, nowIso()],
+  );
 }
 
 export type WhatsAppSettingsUpdate = Pick<
@@ -180,8 +241,38 @@ export async function saveWhatsAppSettings(
   return getWhatsAppSettings(userId);
 }
 
+const SESSION_COLUMNS: Record<
+  WhatsAppProvider,
+  {
+    id: string;
+    name: string;
+    phone: string;
+    state: string;
+    error: string;
+    checkedAt: string;
+  }
+> = {
+  waaconnect: {
+    id: "session_id",
+    name: "session_name",
+    phone: "session_phone",
+    state: "session_state",
+    error: "session_error",
+    checkedAt: "session_checked_at",
+  },
+  evolution: {
+    id: "evolution_instance",
+    name: "evolution_name",
+    phone: "evolution_phone",
+    state: "evolution_state",
+    error: "evolution_error",
+    checkedAt: "evolution_checked_at",
+  },
+};
+
 export async function setWhatsAppSession(
   userId: string,
+  provider: WhatsAppProvider,
   input: {
     id: string;
     name: string;
@@ -191,23 +282,29 @@ export async function setWhatsAppSession(
   },
 ): Promise<void> {
   await getWhatsAppSettingsRow(userId);
+  const columns = SESSION_COLUMNS[provider];
   const now = nowIso();
   await query(
     `UPDATE whatsapp_settings SET
-       session_id = $2, session_name = $3, session_phone = COALESCE($4, session_phone),
-       session_state = COALESCE($5, session_state), session_error = $6, session_checked_at = $7, updated_at = $8
+       ${columns.id} = $2, ${columns.name} = $3, ${columns.phone} = COALESCE($4, ${columns.phone}),
+       ${columns.state} = COALESCE($5, ${columns.state}), ${columns.error} = $6,
+       ${columns.checkedAt} = $7, updated_at = $8
      WHERE user_id = $1`,
     [userId, input.id, input.name, input.phone ?? null, input.state ?? null, input.error ?? null, now, now],
   );
 }
 
-/** Détache la session WaaConnect enregistrée dans l'application (sans toucher aux réglages). */
-export async function clearWhatsAppSession(userId: string): Promise<void> {
+/** Détache la session du fournisseur indiqué (sans toucher aux réglages ni à l'autre fournisseur). */
+export async function clearWhatsAppSession(
+  userId: string,
+  provider: WhatsAppProvider,
+): Promise<void> {
   await getWhatsAppSettingsRow(userId);
+  const columns = SESSION_COLUMNS[provider];
   await query(
     `UPDATE whatsapp_settings SET
-       session_id = '', session_name = '', session_phone = '',
-       session_state = 'UNKNOWN', session_error = NULL, session_checked_at = NULL, updated_at = $2
+       ${columns.id} = '', ${columns.name} = '', ${columns.phone} = '',
+       ${columns.state} = 'UNKNOWN', ${columns.error} = NULL, ${columns.checkedAt} = NULL, updated_at = $2
      WHERE user_id = $1`,
     [userId, nowIso()],
   );
@@ -215,6 +312,7 @@ export async function clearWhatsAppSession(userId: string): Promise<void> {
 
 export async function updateWhatsAppSessionState(
   userId: string,
+  provider: WhatsAppProvider,
   input: {
     state: WhatsAppSessionState;
     phone?: string;
@@ -223,27 +321,33 @@ export async function updateWhatsAppSessionState(
   },
 ): Promise<void> {
   await getWhatsAppSettingsRow(userId);
+  const columns = SESSION_COLUMNS[provider];
   const now = nowIso();
   if (input.phone !== undefined || input.name !== undefined) {
     await query(
-      `UPDATE whatsapp_settings SET session_state = $2, session_phone = COALESCE($3, session_phone),
-         session_name = COALESCE($4, session_name), session_error = $5, session_checked_at = $6, updated_at = $7
+      `UPDATE whatsapp_settings SET ${columns.state} = $2,
+         ${columns.phone} = COALESCE($3, ${columns.phone}),
+         ${columns.name} = COALESCE($4, ${columns.name}),
+         ${columns.error} = $5, ${columns.checkedAt} = $6, updated_at = $7
        WHERE user_id = $1`,
       [userId, input.state, input.phone ?? null, input.name ?? null, input.error ?? null, now, now],
     );
   } else {
     await query(
-      `UPDATE whatsapp_settings SET session_state = $2, session_error = $3, session_checked_at = $4, updated_at = $5
+      `UPDATE whatsapp_settings SET ${columns.state} = $2, ${columns.error} = $3,
+         ${columns.checkedAt} = $4, updated_at = $5
        WHERE user_id = $1`,
       [userId, input.state, input.error ?? null, now, now],
     );
   }
 }
 
-/** Identifiants des utilisateurs dont l'agent WhatsApp est activé avec une session. */
+/** Identifiants des utilisateurs dont l'agent WhatsApp est activé avec au moins une session. */
 export async function listWhatsAppWorkerUserIds(): Promise<string[]> {
   const rows = await query<{ user_id: string }>(
-    "SELECT user_id FROM whatsapp_settings WHERE enabled = true AND session_id <> '' ORDER BY user_id",
+    `SELECT user_id FROM whatsapp_settings
+      WHERE enabled = true AND (session_id <> '' OR evolution_instance <> '')
+      ORDER BY user_id`,
   );
   return rows.map((row) => row.user_id);
 }

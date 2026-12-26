@@ -3,22 +3,25 @@ import { getPublicAiStatus } from "../ai";
 import { firstIssue } from "../api";
 import { normalizePhone } from "../phone";
 import { getProfile, getProspect, listProspects } from "../repo";
-import type {
-  Profile,
-  Prospect,
-  WhatsAppAlert,
-  WhatsAppAvailableSession,
-  WhatsAppConversationDetail,
-  WhatsAppConversationListResponse,
-  WhatsAppConversationStatus,
-  WhatsAppLaunchResponse,
-  WhatsAppPairingCodeResponse,
-  WhatsAppProspectCandidate,
-  WhatsAppQrResponse,
-  WhatsAppSessionCreateResponse,
-  WhatsAppSessionInfo,
-  WhatsAppSettings,
-  WhatsAppStatusResponse,
+import {
+  WHATSAPP_PROVIDER_LABELS,
+  WHATSAPP_PROVIDERS,
+  type Profile,
+  type Prospect,
+  type WhatsAppAlert,
+  type WhatsAppAvailableSession,
+  type WhatsAppConversationDetail,
+  type WhatsAppConversationListResponse,
+  type WhatsAppConversationStatus,
+  type WhatsAppLaunchResponse,
+  type WhatsAppPairingCodeResponse,
+  type WhatsAppProspectCandidate,
+  type WhatsAppProvider,
+  type WhatsAppQrResponse,
+  type WhatsAppSessionCreateResponse,
+  type WhatsAppSessionInfo,
+  type WhatsAppSettings,
+  type WhatsAppStatusResponse,
 } from "../types";
 import {
   WhatsAppError,
@@ -34,6 +37,19 @@ import {
   sendWaaText,
 } from "./client";
 import {
+  EVOLUTION_CONFIG_MESSAGE,
+  checkEvolutionApi,
+  createEvolutionInstance,
+  deleteEvolutionInstance,
+  evolutionInstanceNameForUser,
+  getEvolutionConnectionState,
+  getEvolutionQr,
+  isEvolutionConfigured,
+  requestEvolutionPairingCode,
+  sendEvolutionText,
+  setEvolutionWebhook,
+} from "./evolution";
+import {
   acknowledgeAlert,
   cancelPendingJobs,
   clearWhatsAppSession,
@@ -45,7 +61,7 @@ import {
   getConversationSummary,
   getWhatsAppHeartbeat,
   getWhatsAppSettings,
-  getWhatsAppSettingsRow,
+  getWhatsAppSettingsContext,
   hasPendingJob,
   listAlerts,
   listAlertsByConversation,
@@ -57,6 +73,7 @@ import {
   insertOutboundMessage,
   saveWhatsAppSettings,
   setAlertJob,
+  setWhatsAppProvider,
   setWhatsAppSession,
   updateConversation,
   updateOutboundMessage,
@@ -87,16 +104,34 @@ function mapWaaError(error: unknown): never {
 
 /* --------------------------------- Statut ---------------------------------- */
 
-async function sessionInfoFromSettings(userId: string): Promise<WhatsAppSessionInfo | null> {
-  const row = await getWhatsAppSettingsRow(userId);
-  if (!row.session_id) return null;
+function isProviderConfigured(provider: WhatsAppProvider): boolean {
+  return provider === "evolution" ? isEvolutionConfigured() : isWaaConnectConfigured();
+}
+
+function providerConfigMessage(provider: WhatsAppProvider): string {
+  return provider === "evolution"
+    ? EVOLUTION_CONFIG_MESSAGE
+    : "WaaConnect n'est pas configuré : ajoutez WACONNECT_API_KEY dans le fichier .env.local puis redémarrez l'application.";
+}
+
+function evolutionDisplayName(instanceName: string, liveName: string): string | undefined {
+  const value = liveName.trim();
+  if (!value || value === instanceName) return undefined;
+  return value;
+}
+
+async function sessionInfoForUser(userId: string): Promise<WhatsAppSessionInfo | null> {
+  const { row, provider } = await getWhatsAppSettingsContext(userId);
+  const isEvolution = provider === "evolution";
+  const id = isEvolution ? row.evolution_instance : row.session_id;
+  if (!id) return null;
   return {
-    id: row.session_id,
-    name: row.session_name,
-    phone: row.session_phone,
-    status: row.session_state as WhatsAppSessionInfo["status"],
-    error: row.session_error,
-    checkedAt: row.session_checked_at,
+    id,
+    name: isEvolution ? row.evolution_name : row.session_name,
+    phone: isEvolution ? row.evolution_phone : row.session_phone,
+    status: (isEvolution ? row.evolution_state : row.session_state) as WhatsAppSessionInfo["status"],
+    error: isEvolution ? row.evolution_error : row.session_error,
+    checkedAt: isEvolution ? row.evolution_checked_at : row.session_checked_at,
   };
 }
 
@@ -104,21 +139,55 @@ export async function getWhatsAppStatus(
   userId: string,
   probe = false,
 ): Promise<WhatsAppStatusResponse> {
-  const configured = isWaaConnectConfigured();
-  const settings = await getWhatsAppSettings(userId);
+  const { row, settings, provider, isAdmin, availableProviders } = await getWhatsAppSettingsContext(userId);
+  const configuredProviders: Record<WhatsAppProvider, boolean> = {
+    waaconnect: isWaaConnectConfigured(),
+    evolution: isEvolutionConfigured(),
+  };
+  const configured = configuredProviders[provider];
   const ai = await getPublicAiStatus();
   const heartbeat = await getWhatsAppHeartbeat();
   const heartbeatMs = heartbeat ? Date.parse(heartbeat) : NaN;
-  const workerActive = Number.isFinite(heartbeatMs) && Date.now() - heartbeatMs < 25_000;
+  const localWorkerActive = Number.isFinite(heartbeatMs) && Date.now() - heartbeatMs < 25_000;
+  // Evolution API fonctionne par webhook + tâches planifiées : pas de heartbeat local requis.
+  const workerActive = provider === "evolution" ? true : localWorkerActive;
   let probeResult: { ok: boolean; message: string } | undefined;
 
   if (probe) {
     if (!configured) {
-      probeResult = {
-        ok: false,
-        message:
-          "WaaConnect n'est pas configuré : ajoutez WACONNECT_API_KEY dans le fichier .env.local puis redémarrez l'application.",
-      };
+      probeResult = { ok: false, message: providerConfigMessage(provider) };
+    } else if (provider === "evolution") {
+      try {
+        const api = await checkEvolutionApi();
+        if (!settings.sessionId) {
+          probeResult = {
+            ok: true,
+            message: `Connexion Evolution API OK (${api.instances} instance(s) sur le serveur). Créez votre instance WhatsApp pour associer votre numéro.`,
+          };
+        } else {
+          const live = await getEvolutionConnectionState(settings.sessionId);
+          const displayName = evolutionDisplayName(settings.sessionId, live.name);
+          await updateWhatsAppSessionState(userId, "evolution", {
+            state: live.status,
+            phone: live.phone || undefined,
+            name: displayName,
+            error: live.lastError,
+          });
+          probeResult =
+            live.status === "CONNECTED"
+              ? { ok: true, message: "Connexion Evolution API OK : la session WhatsApp est connectée." }
+              : {
+                  ok: false,
+                  message: `Evolution API répond, mais la session WhatsApp n'est pas connectée (état : ${live.status}).`,
+                };
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Erreur Evolution API inconnue.";
+        if (settings.sessionId && error instanceof WhatsAppError && (error.status === 401 || error.status === 403)) {
+          await updateWhatsAppSessionState(userId, "evolution", { state: "ERROR", error: message });
+        }
+        probeResult = { ok: false, message };
+      }
     } else {
       try {
         const account = await getWaaAccount();
@@ -129,7 +198,7 @@ export async function getWhatsAppStatus(
           };
         } else {
           const live = await getWaaSessionStatus(settings.sessionId);
-          await updateWhatsAppSessionState(userId, {
+          await updateWhatsAppSessionState(userId, "waaconnect", {
             state: live.status,
             phone: live.phone || undefined,
             name: live.name || undefined,
@@ -146,25 +215,69 @@ export async function getWhatsAppStatus(
       } catch (error) {
         const message = error instanceof Error ? error.message : "Erreur WaaConnect inconnue.";
         if (settings.sessionId && error instanceof WhatsAppError && (error.status === 401 || error.status === 403)) {
-          await updateWhatsAppSessionState(userId, { state: "ERROR", error: message });
+          await updateWhatsAppSessionState(userId, "waaconnect", { state: "ERROR", error: message });
         }
         probeResult = { ok: false, message };
       }
     }
   }
 
+  const latest = probe ? await getWhatsAppSettingsContext(userId) : null;
+  const activeRow = latest?.row ?? row;
+  const activeSettings = latest?.settings ?? settings;
+  const isEvolution = provider === "evolution";
+  const sessionId = isEvolution ? activeRow.evolution_instance : activeRow.session_id;
+  const session: WhatsAppSessionInfo | null = sessionId
+    ? {
+        id: sessionId,
+        name: isEvolution ? activeRow.evolution_name : activeRow.session_name,
+        phone: isEvolution ? activeRow.evolution_phone : activeRow.session_phone,
+        status: (isEvolution ? activeRow.evolution_state : activeRow.session_state) as WhatsAppSessionInfo["status"],
+        error: isEvolution ? activeRow.evolution_error : activeRow.session_error,
+        checkedAt: isEvolution ? activeRow.evolution_checked_at : activeRow.session_checked_at,
+      }
+    : null;
+
   return {
     configured,
-    session: await sessionInfoFromSettings(userId),
-    settings: await getWhatsAppSettings(userId),
+    provider,
+    isAdmin,
+    availableProviders,
+    configuredProviders,
+    session,
+    settings: activeSettings,
     worker: {
       active: workerActive,
       lastHeartbeat: heartbeat,
-      listening: workerActive && settings.enabled && Boolean(settings.sessionId),
+      listening:
+        workerActive &&
+        activeSettings.enabled &&
+        Boolean(sessionId) &&
+        (provider === "evolution" || localWorkerActive),
     },
     ai: { configured: ai.configured, model: ai.model },
     ...(probeResult ? { probe: probeResult } : {}),
   };
+}
+
+/** Sélectionne le fournisseur actif (réservé aux administrateurs). */
+export async function selectWhatsAppProvider(
+  userId: string,
+  rawProvider: unknown,
+): Promise<WhatsAppStatusResponse> {
+  const { isAdmin, availableProviders } = await getWhatsAppSettingsContext(userId);
+  if (!isAdmin) {
+    throw new WhatsAppServiceError("Le choix du fournisseur WhatsApp est réservé aux administrateurs.", 403);
+  }
+  const provider = (WHATSAPP_PROVIDERS as readonly string[]).includes(String(rawProvider))
+    ? (rawProvider as WhatsAppProvider)
+    : null;
+  if (!provider) throw new WhatsAppServiceError("Fournisseur WhatsApp invalide.");
+  if (!availableProviders.includes(provider)) {
+    throw new WhatsAppServiceError("Fournisseur WhatsApp non disponible pour ce compte.", 403);
+  }
+  await setWhatsAppProvider(userId, provider);
+  return getWhatsAppStatus(userId);
 }
 
 /* ------------------------------- Session Waa ------------------------------- */
@@ -173,18 +286,69 @@ export async function createWhatsAppSession(
   userId: string,
   nameInput?: string,
 ): Promise<WhatsAppSessionCreateResponse> {
+  const { settings, provider } = await getWhatsAppSettingsContext(userId);
+  const name = (nameInput ?? "").trim().slice(0, 80) || "AfriLead — Agent WhatsApp";
+
+  if (provider === "evolution") {
+    if (!isEvolutionConfigured()) throw new WhatsAppServiceError(EVOLUTION_CONFIG_MESSAGE);
+    if (settings.sessionId) {
+      throw new WhatsAppServiceError(
+        "Une instance Evolution est déjà enregistrée pour ce compte. Utilisez « Se connecter / Afficher le QR code ».",
+      );
+    }
+    const instanceName = evolutionInstanceNameForUser(userId);
+    let instance: Awaited<ReturnType<typeof createEvolutionInstance>> | null = null;
+    try {
+      instance = await createEvolutionInstance(instanceName);
+    } catch (error) {
+      if (error instanceof WhatsAppError && error.status === 409) {
+        try {
+          const existing = await getEvolutionConnectionState(instanceName);
+          instance = { ...existing, qrCode: null };
+        } catch {
+          mapWaaError(error);
+        }
+      } else {
+        mapWaaError(error);
+      }
+    }
+    if (!instance) throw new WhatsAppServiceError("Evolution API n'a pas créé d'instance WhatsApp.", 502);
+    const initialState =
+      instance.status === "CONNECTED"
+        ? "CONNECTED"
+        : instance.qrCode
+          ? "QR_READY"
+          : instance.status === "UNKNOWN"
+            ? "CONNECTING"
+            : instance.status;
+    await setWhatsAppSession(userId, "evolution", {
+      id: instanceName,
+      name,
+      phone: instance.phone || undefined,
+      state: initialState,
+      error: null,
+    });
+    try {
+      await setEvolutionWebhook(instanceName);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Configuration du webhook impossible.";
+      await updateWhatsAppSessionState(userId, "evolution", { state: initialState, error: message });
+    }
+    const info = await sessionInfoForUser(userId);
+    if (!info) throw new WhatsAppServiceError("Session introuvable après création.", 500);
+    return { session: info, qrCode: instance.qrCode };
+  }
+
   if (!isWaaConnectConfigured()) {
     throw new WhatsAppServiceError(
       "WaaConnect n'est pas configuré : ajoutez WACONNECT_API_KEY dans le fichier .env.local puis redémarrez l'application.",
     );
   }
-  const current = await getWhatsAppSettings(userId);
-  if (current.sessionId) {
+  if (settings.sessionId) {
     throw new WhatsAppServiceError(
       "Une session WhatsApp est déjà enregistrée dans l'application. Utilisez le bouton « Se connecter / Afficher le QR code ».",
     );
   }
-  const name = (nameInput ?? "").trim().slice(0, 80) || "AfriLead — Agent WhatsApp";
   let session: Awaited<ReturnType<typeof createWaaSession>>;
   try {
     session = await createWaaSession(name);
@@ -200,7 +364,7 @@ export async function createWhatsAppSession(
   if (!session.id) {
     throw new WhatsAppServiceError("WaaConnect n'a pas renvoyé d'identifiant de session.", 502);
   }
-  await setWhatsAppSession(userId, {
+  await setWhatsAppSession(userId, "waaconnect", {
     id: session.id,
     name: session.name || name,
     phone: session.phone || undefined,
@@ -209,7 +373,7 @@ export async function createWhatsAppSession(
   });
   try {
     const connected = await connectWaaSession(session.id);
-    await updateWhatsAppSessionState(userId, {
+    await updateWhatsAppSessionState(userId, "waaconnect", {
       state: connected.status,
       phone: connected.phone || undefined,
       name: connected.name || name,
@@ -217,15 +381,17 @@ export async function createWhatsAppSession(
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Connexion impossible.";
-    await updateWhatsAppSessionState(userId, { state: "ERROR", error: message });
+    await updateWhatsAppSessionState(userId, "waaconnect", { state: "ERROR", error: message });
   }
-  const info = await sessionInfoFromSettings(userId);
+  const info = await sessionInfoForUser(userId);
   if (!info) throw new WhatsAppServiceError("Session introuvable après création.", 500);
   return { session: info, qrCode: null };
 }
 
 /** Liste les sessions déjà présentes dans le compte WaaConnect (pour les réutiliser). */
-export async function listWhatsAppAvailableSessions(): Promise<WhatsAppAvailableSession[]> {
+export async function listWhatsAppAvailableSessions(userId: string): Promise<WhatsAppAvailableSession[]> {
+  const { provider } = await getWhatsAppSettingsContext(userId);
+  if (provider !== "waaconnect") return [];
   if (!isWaaConnectConfigured()) {
     throw new WhatsAppServiceError(
       "WaaConnect n'est pas configuré : ajoutez WACONNECT_API_KEY dans le fichier .env.local puis redémarrez l'application.",
@@ -250,6 +416,12 @@ export async function useExistingWhatsAppSession(
   userId: string,
   sessionIdInput: string,
 ): Promise<WhatsAppSessionCreateResponse> {
+  const { settings, provider } = await getWhatsAppSettingsContext(userId);
+  if (provider !== "waaconnect") {
+    throw new WhatsAppServiceError(
+      "Evolution API crée automatiquement une instance dédiée : aucune session existante à rattacher.",
+    );
+  }
   if (!isWaaConnectConfigured()) {
     throw new WhatsAppServiceError(
       "WaaConnect n'est pas configuré : ajoutez WACONNECT_API_KEY dans le fichier .env.local puis redémarrez l'application.",
@@ -257,8 +429,7 @@ export async function useExistingWhatsAppSession(
   }
   const sessionId = sessionIdInput.trim();
   if (!sessionId) throw new WhatsAppServiceError("Identifiant de session manquant.");
-  const current = await getWhatsAppSettings(userId);
-  if (current.sessionId) {
+  if (settings.sessionId) {
     throw new WhatsAppServiceError(
       "Une session WhatsApp est déjà enregistrée dans l'application.",
     );
@@ -277,7 +448,7 @@ export async function useExistingWhatsAppSession(
     );
   }
   const name = selected.name || "Session WhatsApp";
-  await setWhatsAppSession(userId, {
+  await setWhatsAppSession(userId, "waaconnect", {
     id: selected.id,
     name,
     phone: selected.phone || undefined,
@@ -287,7 +458,7 @@ export async function useExistingWhatsAppSession(
   if (selected.status !== "CONNECTED") {
     try {
       const connected = await connectWaaSession(selected.id);
-      await updateWhatsAppSessionState(userId, {
+      await updateWhatsAppSessionState(userId, "waaconnect", {
         state: connected.status,
         phone: connected.phone || undefined,
         name: connected.name || name,
@@ -295,10 +466,10 @@ export async function useExistingWhatsAppSession(
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Connexion impossible.";
-      await updateWhatsAppSessionState(userId, { state: "ERROR", error: message });
+      await updateWhatsAppSessionState(userId, "waaconnect", { state: "ERROR", error: message });
     }
   }
-  const info = await sessionInfoFromSettings(userId);
+  const info = await sessionInfoForUser(userId);
   if (!info) throw new WhatsAppServiceError("Session introuvable après association.", 500);
   return { session: info, qrCode: null };
 }
@@ -308,9 +479,46 @@ export async function connectWhatsAppSession(userId: string): Promise<WhatsAppSe
   if (!settings.sessionId) {
     throw new WhatsAppServiceError("Créez d'abord une session WhatsApp.");
   }
+  if (settings.provider === "evolution") {
+    if (!isEvolutionConfigured()) throw new WhatsAppServiceError(EVOLUTION_CONFIG_MESSAGE);
+    try {
+      await setEvolutionWebhook(settings.sessionId);
+    } catch {
+      // Le webhook pourra être reconfiguré lors d'une prochaine connexion.
+    }
+    try {
+      const live = await getEvolutionConnectionState(settings.sessionId);
+      const displayName = evolutionDisplayName(settings.sessionId, live.name);
+      if (live.status === "CONNECTED") {
+        await updateWhatsAppSessionState(userId, "evolution", {
+          state: "CONNECTED",
+          phone: live.phone || undefined,
+          name: displayName,
+          error: null,
+        });
+      } else {
+        const qr = await getEvolutionQr(settings.sessionId);
+        const state = qr.status !== "UNKNOWN" ? qr.status : "CONNECTING";
+        await updateWhatsAppSessionState(userId, "evolution", {
+          state,
+          phone: live.phone || undefined,
+          name: displayName,
+          error: null,
+        });
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Connexion impossible.";
+      await updateWhatsAppSessionState(userId, "evolution", { state: "ERROR", error: message });
+      mapWaaError(error);
+    }
+    const info = await sessionInfoForUser(userId);
+    if (!info) throw new WhatsAppServiceError("Session introuvable.", 500);
+    return info;
+  }
+
   try {
     const session = await connectWaaSession(settings.sessionId);
-    await updateWhatsAppSessionState(userId, {
+    await updateWhatsAppSessionState(userId, "waaconnect", {
       state: session.status,
       phone: session.phone || undefined,
       name: session.name || undefined,
@@ -318,10 +526,10 @@ export async function connectWhatsAppSession(userId: string): Promise<WhatsAppSe
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Connexion impossible.";
-    await updateWhatsAppSessionState(userId, { state: "ERROR", error: message });
+    await updateWhatsAppSessionState(userId, "waaconnect", { state: "ERROR", error: message });
     mapWaaError(error);
   }
-  const info = await sessionInfoFromSettings(userId);
+  const info = await sessionInfoForUser(userId);
   if (!info) throw new WhatsAppServiceError("Session introuvable.", 500);
   return info;
 }
@@ -331,9 +539,44 @@ export async function getWhatsAppQrCode(userId: string): Promise<WhatsAppQrRespo
   if (!settings.sessionId) {
     throw new WhatsAppServiceError("Créez d'abord une session WhatsApp.");
   }
+  if (settings.provider === "evolution") {
+    if (!isEvolutionConfigured()) throw new WhatsAppServiceError(EVOLUTION_CONFIG_MESSAGE);
+    try {
+      const live = await getEvolutionConnectionState(settings.sessionId);
+      const displayName = evolutionDisplayName(settings.sessionId, live.name);
+      await updateWhatsAppSessionState(userId, "evolution", {
+        state: live.status,
+        phone: live.phone || undefined,
+        name: displayName,
+        error: live.lastError,
+      });
+      if (live.status === "CONNECTED") {
+        return { status: "CONNECTED", qrCode: null, phone: live.phone, error: null };
+      }
+      const qr = await getEvolutionQr(settings.sessionId);
+      const state = qr.status !== "UNKNOWN" ? qr.status : live.status;
+      await updateWhatsAppSessionState(userId, "evolution", {
+        state,
+        phone: live.phone || undefined,
+        error: live.lastError,
+      });
+      return {
+        status: state,
+        qrCode: qr.qrCode,
+        phone: live.phone || settings.sessionPhone,
+        error: live.lastError,
+      };
+    } catch (error) {
+      if (error instanceof WhatsAppError) {
+        await updateWhatsAppSessionState(userId, "evolution", { state: "ERROR", error: error.message });
+      }
+      mapWaaError(error);
+    }
+  }
+
   try {
     const status = await getWaaSessionStatus(settings.sessionId);
-    await updateWhatsAppSessionState(userId, {
+    await updateWhatsAppSessionState(userId, "waaconnect", {
       state: status.status,
       phone: status.phone || undefined,
       name: status.name || undefined,
@@ -344,7 +587,7 @@ export async function getWhatsAppQrCode(userId: string): Promise<WhatsAppQrRespo
     }
     const qr = await getWaaSessionQr(settings.sessionId);
     const state = qr.status !== "UNKNOWN" ? qr.status : status.status;
-    await updateWhatsAppSessionState(userId, {
+    await updateWhatsAppSessionState(userId, "waaconnect", {
       state,
       phone: status.phone || undefined,
       error: status.lastError,
@@ -357,14 +600,14 @@ export async function getWhatsAppQrCode(userId: string): Promise<WhatsAppQrRespo
     };
   } catch (error) {
     if (error instanceof WhatsAppError) {
-      await updateWhatsAppSessionState(userId, { state: "ERROR", error: error.message });
+      await updateWhatsAppSessionState(userId, "waaconnect", { state: "ERROR", error: error.message });
     }
     mapWaaError(error);
   }
 }
 
 /**
- * Supprime la session côté WaaConnect puis détache l'application.
+ * Supprime la session côté fournisseur puis détache l'application.
  * Refusé tant que l'agent est activé pour éviter toute suppression accidentelle.
  */
 export async function deleteWhatsAppSession(userId: string): Promise<void> {
@@ -377,6 +620,19 @@ export async function deleteWhatsAppSession(userId: string): Promise<void> {
   if (!settings.sessionId) {
     throw new WhatsAppServiceError("Aucune session WhatsApp enregistrée dans l'application.");
   }
+  if (settings.provider === "evolution") {
+    if (isEvolutionConfigured()) {
+      try {
+        await deleteEvolutionInstance(settings.sessionId);
+      } catch (error) {
+        if (!(error instanceof WhatsAppError && error.status === 404)) {
+          mapWaaError(error);
+        }
+      }
+    }
+    await clearWhatsAppSession(userId, "evolution");
+    return;
+  }
   if (isWaaConnectConfigured()) {
     try {
       await deleteWaaSession(settings.sessionId);
@@ -387,20 +643,18 @@ export async function deleteWhatsAppSession(userId: string): Promise<void> {
       }
     }
   }
-  await clearWhatsAppSession(userId);
+  await clearWhatsAppSession(userId, "waaconnect");
 }
 
-/** Demande un code de pairing WaaConnect pour le numéro de l'agent (alternative au QR). */
+/** Demande un code de pairing pour le numéro de l'agent (alternative au QR). */
 export async function requestWhatsAppPairingCode(
   userId: string,
   phoneInput: string,
 ): Promise<WhatsAppPairingCodeResponse> {
-  if (!isWaaConnectConfigured()) {
-    throw new WhatsAppServiceError(
-      "WaaConnect n'est pas configuré : ajoutez WACONNECT_API_KEY dans le fichier .env.local puis redémarrez l'application.",
-    );
-  }
   const settings = await getWhatsAppSettings(userId);
+  if (!isProviderConfigured(settings.provider)) {
+    throw new WhatsAppServiceError(providerConfigMessage(settings.provider));
+  }
   if (!settings.sessionId) {
     throw new WhatsAppServiceError("Créez d'abord une session WhatsApp.");
   }
@@ -411,11 +665,27 @@ export async function requestWhatsAppPairingCode(
       "Numéro de téléphone invalide. Utilisez le format international, par exemple +33 6 12 34 56 78.",
     );
   }
-  const current = await sessionInfoFromSettings(userId);
+  if (settings.provider === "evolution") {
+    try {
+      await setEvolutionWebhook(settings.sessionId).catch(() => {});
+      const result = await requestEvolutionPairingCode(settings.sessionId, normalized);
+      if (!result.pairingCode) {
+        throw new WhatsAppServiceError("Evolution API n'a pas renvoyé de code de pairing.", 502);
+      }
+      await updateWhatsAppSessionState(userId, "evolution", {
+        state: result.status === "UNKNOWN" ? "CONNECTING" : result.status,
+        error: null,
+      });
+      return { pairingCode: result.pairingCode };
+    } catch (error) {
+      mapWaaError(error);
+    }
+  }
+  const current = await sessionInfoForUser(userId);
   if (current && current.status !== "CONNECTING" && current.status !== "QR_READY") {
     try {
       const connected = await connectWaaSession(settings.sessionId);
-      await updateWhatsAppSessionState(userId, {
+      await updateWhatsAppSessionState(userId, "waaconnect", {
         state: connected.status,
         phone: connected.phone || undefined,
         name: connected.name || undefined,
@@ -436,7 +706,29 @@ export async function requestWhatsAppPairingCode(
   }
 }
 
-/* --------------------------------- Réglages -------------------------------- */
+/** Envoie un message texte via le fournisseur actif des réglages. */
+export async function sendWhatsAppTextForSettings(
+  settings: WhatsAppSettings,
+  to: string,
+  message: string,
+  options: { typingMs?: number } = {},
+): Promise<{ id: string }> {
+  if (!isProviderConfigured(settings.provider)) {
+    throw new WhatsAppServiceError(providerConfigMessage(settings.provider));
+  }
+  if (!settings.sessionId) {
+    throw new WhatsAppServiceError("Aucune session WhatsApp active.");
+  }
+  if (settings.provider === "evolution") {
+    return sendEvolutionText(settings.sessionId, to, message, options);
+  }
+  return sendWaaText(settings.sessionId, to, message, options);
+}
+
+/** Libellé du fournisseur actif pour les messages d'erreur. */
+export function providerLabel(provider: WhatsAppProvider): string {
+  return WHATSAPP_PROVIDER_LABELS[provider];
+}
 
 const settingsInputSchema = z.object({
   enabled: z.boolean(),
@@ -611,13 +903,32 @@ const launchSchema = z.object({
 });
 
 async function assertSessionConnected(userId: string, settings: WhatsAppSettings): Promise<void> {
-  if (!isWaaConnectConfigured()) {
-    throw new WhatsAppServiceError(
-      "WaaConnect n'est pas configuré : ajoutez WACONNECT_API_KEY dans le fichier .env.local.",
-    );
+  if (!isProviderConfigured(settings.provider)) {
+    throw new WhatsAppServiceError(providerConfigMessage(settings.provider));
   }
   if (!settings.sessionId) {
     throw new WhatsAppServiceError("Créez et connectez une session WhatsApp avant de lancer l'agent.");
+  }
+  if (settings.provider === "evolution") {
+    let live: Awaited<ReturnType<typeof getEvolutionConnectionState>>;
+    try {
+      live = await getEvolutionConnectionState(settings.sessionId);
+    } catch (error) {
+      mapWaaError(error);
+    }
+    const displayName = evolutionDisplayName(settings.sessionId, live.name);
+    await updateWhatsAppSessionState(userId, "evolution", {
+      state: live.status,
+      phone: live.phone || undefined,
+      name: displayName,
+      error: live.lastError,
+    });
+    if (live.status !== "CONNECTED") {
+      throw new WhatsAppServiceError(
+        `La session WhatsApp n'est pas connectée (état : ${live.status}). Scannez le QR code dans l'onglet Configuration puis réessayez.`,
+      );
+    }
+    return;
   }
   let live: Awaited<ReturnType<typeof getWaaSessionStatus>>;
   try {
@@ -625,7 +936,7 @@ async function assertSessionConnected(userId: string, settings: WhatsAppSettings
   } catch (error) {
     mapWaaError(error);
   }
-  await updateWhatsAppSessionState(userId, {
+  await updateWhatsAppSessionState(userId, "waaconnect", {
     state: live.status,
     phone: live.phone || undefined,
     name: live.name || undefined,
@@ -674,7 +985,10 @@ export async function launchWhatsAppConversations(
   const now = new Date();
   const { start, end } = localDayRange(now, settings.timezone);
   const createdToday = await countConversationsCreated(userId, start.toISOString(), end.toISOString());
-  let remaining = Math.max(0, settings.dailyNewLimit - createdToday);
+  // Accès administrateur illimité : aucun plafond quotidien de nouveaux contacts.
+  let remaining = settings.isAdmin
+    ? Number.POSITIVE_INFINITY
+    : Math.max(0, settings.dailyNewLimit - createdToday);
 
   const { byPhone, byProspect } = await conversationRowsByUser(userId, 1000);
 
@@ -834,7 +1148,7 @@ export async function sendManualWhatsAppReply(
     kind: "manual",
   });
   try {
-    const sent = await sendWaaText(settings.sessionId, conversation.remote_jid, text, {
+    const sent = await sendWhatsAppTextForSettings(settings, conversation.remote_jid, text, {
       typingMs: typingDelay(text),
     });
     await updateOutboundMessage(userId, messageId, { status: "sent", waMessageId: sent.id || null, error: null });

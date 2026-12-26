@@ -9,7 +9,7 @@ export async function GET() {
   try {
     const userId = await requireUserId();
     await assertWhatsAppAccess(userId);
-    return Response.json({ sessions: await listWhatsAppAvailableSessions() });
+    return Response.json({ sessions: await listWhatsAppAvailableSessions(userId) });
   } catch (error) {
     return whatsappError(error);
   }

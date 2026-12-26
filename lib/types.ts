@@ -388,7 +388,19 @@ export type WhatsAppSessionState =
   | "PAUSED"
   | "ERROR";
 
+export const WHATSAPP_PROVIDERS = ["waaconnect", "evolution"] as const;
+export type WhatsAppProvider = (typeof WHATSAPP_PROVIDERS)[number];
+
+export const WHATSAPP_PROVIDER_LABELS: Record<WhatsAppProvider, string> = {
+  waaconnect: "WaaConnect",
+  evolution: "Evolution API",
+};
+
 export type WhatsAppSettings = {
+  /** Fournisseur actif pour ce compte (WaaConnect pour l'admin, Evolution pour les clients). */
+  provider: WhatsAppProvider;
+  /** Accès administrateur (les deux fournisseurs + plafonds ignorés). */
+  isAdmin: boolean;
   enabled: boolean;
   sessionId: string;
   sessionName: string;
@@ -433,8 +445,12 @@ export type WhatsAppAiInfo = {
 };
 
 export type WhatsAppStatusResponse = {
-  /** Clé WACONNECT_API_KEY présente côté serveur. */
+  /** Le fournisseur actif est configuré côté serveur. */
   configured: boolean;
+  provider: WhatsAppProvider;
+  isAdmin: boolean;
+  availableProviders: WhatsAppProvider[];
+  configuredProviders: Record<WhatsAppProvider, boolean>;
   session: WhatsAppSessionInfo | null;
   settings: WhatsAppSettings;
   worker: WhatsAppWorkerInfo;
