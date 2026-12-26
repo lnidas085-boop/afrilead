@@ -10,7 +10,7 @@ import { authClient } from '@/lib/auth/client';
  */
 export default function GoogleAuthButton({
   label = 'Continuer avec Google',
-  callbackURL = '/',
+  callbackURL,
 }: {
   label?: string;
   callbackURL?: string;
@@ -25,7 +25,7 @@ export default function GoogleAuthButton({
     try {
       const result = await authClient.signIn.social({
         provider: 'google',
-        callbackURL,
+        callbackURL: callbackURL ?? `${window.location.origin}/auth/callback`,
       });
       const authError = result?.error;
       if (authError) {
