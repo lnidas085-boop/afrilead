@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { AlertCircle, ArrowRight, Loader2, Lock, Mail } from 'lucide-react';
 import AuthLayout from '@/components/auth/AuthLayout';
 import AuthInput from '@/components/auth/AuthInput';
+import GoogleAuthButton from '@/components/auth/GoogleAuthButton';
 import { signInWithEmail } from './actions';
 
 export default function SignInPage() {
@@ -21,6 +22,14 @@ export default function SignInPage() {
           <p className="mt-2 text-sm leading-relaxed text-slate-400">
             Connectez-vous pour retrouver vos prospects, vos conversations et votre agent WhatsApp.
           </p>
+        </div>
+
+        <GoogleAuthButton />
+
+        <div className="my-6 flex items-center gap-3" aria-hidden="true">
+          <span className="h-px flex-1 bg-white/10" />
+          <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500">ou par e-mail</span>
+          <span className="h-px flex-1 bg-white/10" />
         </div>
 
         <form action={formAction} className="space-y-4">
