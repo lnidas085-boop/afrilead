@@ -16,36 +16,12 @@ type WebhookPayload = {
   data?: Record<string, unknown> | null;
 };
 
-// Journal temporaire de diagnostic (sonde du dashboard SasPay).
-async function logWebhookProbe(request: Request, rawBody: string, outcome: string) {
-  try {
-    const interesting: Record<string, string> = {};
-    for (const name of [
-      "x-webhook-signature",
-      "x-webhook-timestamp",
-      "x-webhook-event",
-      "content-type",
-      "user-agent",
-    ]) {
-      const value = request.headers.get(name);
-      if (value) interesting[name] = value.slice(0, 300);
-    }
-    await query(
-      "INSERT INTO webhook_probe_log (method, headers, body, outcome) VALUES ($1, $2::jsonb, $3, $4)",
-      [request.method, JSON.stringify(interesting), rawBody.slice(0, 2000), outcome],
-    );
-  } catch {
-    // diagnostic uniquement : ne jamais bloquer le webhook
-  }
-}
-
-export async function GET(request: Request) {
-  await logWebhookProbe(request, "", "ok:get");
+// Sonde de disponibilité (GET/HEAD sans effet de bord) ; seuls les POST signés sont traités.
+export async function GET() {
   return Response.json({ ok: true, endpoint: "afrilead-saspay-webhook" });
 }
 
-export async function HEAD(request: Request) {
-  await logWebhookProbe(request, "", "ok:head");
+export async function HEAD() {
   return new Response(null, { status: 204 });
 }
 
@@ -58,7 +34,6 @@ export async function POST(request: Request) {
       request.headers.get("x-webhook-signature"),
       request.headers.get("x-webhook-timestamp"),
     );
-    await logWebhookProbe(request, rawBody, verification.ok ? "ok" : `rejected:${verification.reason}`);
     if (!verification.ok) {
       if (verification.reason === "webhook_not_configured") {
         return jsonError("Webhook SasPay non configuré côté serveur.", 503);
@@ -77,7 +52,8 @@ export async function POST(request: Request) {
     const event = typeof payload.event === "string" ? payload.event : "";
     const data = payload.data && typeof payload.data === "object" ? payload.data : {};
 
-    if (event === "webhook.test") {
+    // webhook.test / webhook.ping : événements de vérification envoyés par le dashboard SasPay.
+    if (event === "webhook.test" || event === "webhook.ping") {
       return Response.json({ ok: true, received: true });
     }
 

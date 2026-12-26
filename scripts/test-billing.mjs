@@ -538,6 +538,9 @@ async function main() {
     check("Webhook signature invalide refusée (403)", badSig.status === 403 && badSig.json?.code === "invalid_signature", `${badSig.status} ${badSig.text.slice(0, 200)}`);
     const testHook = await sendWebhook(testBody, { event: "webhook.test" });
     check("Webhook webhook.test accepté (200)", testHook.status === 200 && testHook.json?.received === true, `${testHook.status} ${testHook.text.slice(0, 200)}`);
+    const pingBody = JSON.stringify({ data: {}, event: "webhook.ping" });
+    const pingHook = await sendWebhook(pingBody, { event: "webhook.ping" });
+    check("Webhook webhook.ping (sonde dashboard) accepté (200)", pingHook.status === 200 && pingHook.json?.received === true, `${pingHook.status} ${pingHook.text.slice(0, 200)}`);
     const alreadyDelivered = await sendWebhook(JSON.stringify({ event: "transaction.success", data: { id: successPaymentId, status: "SUCCESS" } }));
     check("Webhook transaction.success déjà livré : ignoré", alreadyDelivered.status === 200 && alreadyDelivered.json?.alreadyDelivered === true, `${alreadyDelivered.status} ${alreadyDelivered.text.slice(0, 200)}`);
     const unknownHook = await sendWebhook(JSON.stringify({ event: "transaction.success", data: { id: "unknown-payment-id" } }));
