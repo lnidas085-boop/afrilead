@@ -348,7 +348,14 @@ async function main() {
   const waConversations = await request("/api/whatsapp/conversations");
   check("Conversations WhatsApp bloquées en essai", waConversations.status === 403 && waConversations.json?.code === "feature_locked", waConversations.status);
   const waPage = await request("/whatsapp");
-  check("Page WhatsApp redirige vers l'abonnement en essai", [302, 303, 307, 308].includes(waPage.status) && /\/abonnement/.test(waPage.headers.get("location") ?? ""), `${waPage.status} ${waPage.headers.get("location")}`);
+  const waRedirectHeader = [302, 303, 307, 308].includes(waPage.status) && /\/abonnement/.test(waPage.headers.get("location") ?? "");
+  // En production (rendu streamé), Next.js peut répondre 200 avec la redirection injectée dans le HTML.
+  const waStreamedRedirect = waPage.status === 200 && /NEXT_REDIRECT[^"]*\/abonnement/.test(waPage.text);
+  check(
+    "Page WhatsApp redirige vers l'abonnement en essai",
+    waRedirectHeader || waStreamedRedirect,
+    `${waPage.status} ${waPage.headers.get("location") ?? ""}`,
+  );
 
   console.log("\n--- Consommation des crédits et quotas (essai) ---");
   const createdProspect = await request("/api/prospects", {
