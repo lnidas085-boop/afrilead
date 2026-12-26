@@ -443,6 +443,11 @@ async function main() {
       b0?.limits?.whatsappEnabled === false,
     JSON.stringify(b0?.limits),
   );
+  check(
+    "Accès WhatsApp refusé en essai pour un compte non admin",
+    b0?.whatsappAccess === false && b0?.whatsappAdmin === false,
+    `access=${b0?.whatsappAccess} admin=${b0?.whatsappAdmin}`,
+  );
   check("Compteurs initiaux à zéro", b0?.usage?.prospects === 0 && b0?.usage?.drafts === 0 && b0?.usage?.aiCredits === 0, JSON.stringify(b0?.usage));
   check("Grille tarifaire exposée", billing0.json?.plans?.solo?.amountXaf === "9900.00" && billing0.json?.plans?.pro?.annualAmountXaf === "249000.00" && billing0.json?.plans?.business?.annualAmountXaf === "599000.00");
   if (isLocal) check("SasPay configuré en local", billing0.json?.saspayConfigured === true);
@@ -925,6 +930,11 @@ async function main() {
           await sql.query("UPDATE subscriptions SET plan = 'pro' WHERE user_id = $1", [testUserId]);
           const proBilling = await getBilling();
           check("Plan Pro : WhatsApp activé", proBilling.json?.billing?.limits?.whatsappEnabled === true && proBilling.json?.billing?.subscription?.plan === "pro", JSON.stringify(proBilling.json?.billing?.limits));
+          check(
+            "Plan Pro : accès WhatsApp effectif exposé",
+            proBilling.json?.billing?.whatsappAccess === true && proBilling.json?.billing?.whatsappAdmin === false,
+            `access=${proBilling.json?.billing?.whatsappAccess} admin=${proBilling.json?.billing?.whatsappAdmin}`,
+          );
           const waPro = await request("/api/whatsapp/status");
           check("Statut WhatsApp accessible en Pro", waPro.status === 200, `${waPro.status} ${waPro.text.slice(0, 200)}`);
           check(

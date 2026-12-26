@@ -162,6 +162,10 @@ export type BillingSummary = {
   };
   periodStart: string;
   periodEnd: string;
+  /** Accès effectif à l'agent WhatsApp IA (inclut le bypass administrateur). */
+  whatsappAccess: boolean;
+  /** Vrai si le compte figure dans WHATSAPP_ADMIN_EMAILS (accès illimité aux deux fournisseurs). */
+  whatsappAdmin: boolean;
 };
 
 export async function getBillingSummary(userId: string): Promise<BillingSummary> {
@@ -175,6 +179,12 @@ export async function getBillingSummary(userId: string): Promise<BillingSummary>
   );
   const prospects = Number(prospectRows[0]?.count ?? 0);
   const active = isSubscriptionActive(subscription);
+  const accountRows = await query<{ email: string | null }>(
+    "SELECT email FROM app_users WHERE id = $1 LIMIT 1",
+    [userId],
+  );
+  const whatsappAdmin = isWhatsAppAdminEmail(accountRows[0]?.email);
+  const whatsappAccess = whatsappAdmin || (active && plan.whatsappEnabled);
   const end = date(subscription.current_period_end);
   const periodDays = subscription.billing_period === "annual" ? 365 : plan.periodDays;
   // Plafonne pour absorber un léger décalage d'horloge entre la base et le serveur.
@@ -215,6 +225,8 @@ export async function getBillingSummary(userId: string): Promise<BillingSummary>
     },
     periodStart: period.start.toISOString(),
     periodEnd: period.end.toISOString(),
+    whatsappAccess,
+    whatsappAdmin,
   };
 }
 

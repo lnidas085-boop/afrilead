@@ -37,7 +37,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
       { href: "/", label: "Tableau de bord", description: "Vue d'ensemble", icon: LayoutDashboard },
       { href: "/prospects", label: "Prospects", description: "Tableau et import CSV", icon: Users },
       { href: "/recherche", label: "Recherche", description: "Agent IA via Apify", icon: Search, chip: "IA" },
-      { href: "/whatsapp", label: "WhatsApp IA", description: "Agent autonome WaaConnect", icon: MessageCircle, chip: "IA" },
+      { href: "/whatsapp", label: "WhatsApp IA", description: "Agent autonome WhatsApp", icon: MessageCircle, chip: "IA" },
       { href: "/appels-offres", label: "Appels d'offres", description: "BOAMP et analyse PDF", icon: FileSearch, chip: "BETA" },
       { href: "/assistant", label: "Assistant IA", description: "Chat et conseils", icon: Sparkles, chip: "IA" },
     ],
@@ -261,7 +261,9 @@ export default function Nav() {
       .then((data) => {
         if (cancelled || !data?.billing) return;
         setWhatsappAllowed(
-          Boolean(data.billing.subscription?.active && data.billing.limits?.whatsappEnabled),
+          typeof data.billing.whatsappAccess === "boolean"
+            ? data.billing.whatsappAccess
+            : Boolean(data.billing.subscription?.active && data.billing.limits?.whatsappEnabled),
         );
       })
       .catch(() => {});
