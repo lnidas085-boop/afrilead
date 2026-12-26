@@ -32,7 +32,7 @@ export type TenderNotice = {
   typeMarche: NullableText;
   procedure: NullableText;
   dateParution: NullableText;
-  source: "BOAMP" | "WORLD_BANK" | "FACEBOOK" | "LINKEDIN";
+  source: "BOAMP" | "J360" | "WORLD_BANK" | "FACEBOOK" | "LINKEDIN";
 };
 
 /** Réponse de `GET /api/tenders/search`. */
@@ -42,7 +42,7 @@ export type TenderSearchResponse = {
   total: number;
   page: number;
   limit: number;
-  source: "BOAMP" | "WORLD_BANK" | "SOCIAL";
+  source: "BOAMP" | "J360" | "WORLD_BANK" | "SOCIAL";
   sourceUrl: string;
   query: { domaine: string; ville: string; pays: "France" | "Cameroun" | "Afrique" | "Réseaux sociaux" };
   /** Avertissement non bloquant (ex. champ indisponible dans la source). */

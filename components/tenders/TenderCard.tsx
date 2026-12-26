@@ -109,11 +109,13 @@ export default function TenderCard({ notice }: { notice: TenderNotice }) {
           <Badge tone="ink" icon={Database}>
             {notice.source === "WORLD_BANK"
               ? "Banque mondiale"
-              : notice.source === "FACEBOOK"
-                ? "Facebook public"
-                : notice.source === "LINKEDIN"
-                  ? "LinkedIn public"
-                  : "BOAMP"}
+              : notice.source === "J360"
+                ? "J360"
+                : notice.source === "FACEBOOK"
+                  ? "Facebook public"
+                  : notice.source === "LINKEDIN"
+                    ? "LinkedIn public"
+                    : "BOAMP"}
           </Badge>
           {notice.source === "FACEBOOK" || notice.source === "LINKEDIN" ? (
             <Badge tone="amber">

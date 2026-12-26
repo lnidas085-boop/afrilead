@@ -2,7 +2,7 @@ import { connection } from "next/server";
 import { jsonError, serverError } from "@/lib/api";
 import { requireUserId } from "@/lib/auth/current-user";
 import { BoampError, searchBoamp } from "@/lib/tenders/boamp";
-import { searchWorldBank, WorldBankTenderError } from "@/lib/tenders/worldbank";
+import { J360Error, searchJ360 } from "@/lib/tenders/j360";
 import { searchSocial, SocialTenderError } from "@/lib/tenders/social";
 
 const DEFAULT_LIMIT = 20;
@@ -51,10 +51,10 @@ export async function GET(request: Request) {
       ? await searchBoamp({ domaine, ville, page, limit })
       : pays === "Réseaux sociaux"
         ? await searchSocial({ domaine, ville, page, limit })
-        : await searchWorldBank({ domaine, ville, pays, page, limit });
+        : await searchJ360({ domaine, ville, pays, page, limit });
     return Response.json(result);
   } catch (error) {
-    if (error instanceof BoampError || error instanceof WorldBankTenderError || error instanceof SocialTenderError) {
+    if (error instanceof BoampError || error instanceof J360Error || error instanceof SocialTenderError) {
       return jsonError(error.message, 502);
     }
     return serverError(error);

@@ -66,6 +66,10 @@ export function NotFound() {
 export function formatDeadline(value: string | null): string | null {
   const raw = value?.trim();
   if (!raw) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const formatted = formatDate(raw);
+    if (formatted) return formatted;
+  }
   if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
     const formatted = formatDateTime(raw);
     if (formatted) return formatted;
