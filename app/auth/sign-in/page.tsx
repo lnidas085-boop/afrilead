@@ -2,48 +2,97 @@
 
 import { useActionState } from 'react';
 import Link from 'next/link';
+import { AlertCircle, ArrowRight, Loader2, Lock, Mail } from 'lucide-react';
+import AuthLayout from '@/components/auth/AuthLayout';
+import AuthInput from '@/components/auth/AuthInput';
 import { signInWithEmail } from './actions';
 
 export default function SignInPage() {
   const [state, formAction, isPending] = useActionState(signInWithEmail, null);
 
   return (
-    <main className="fixed inset-0 z-[60] flex min-h-screen items-center justify-center overflow-y-auto bg-[#09111f] px-5 py-10 text-white">
-      <form action={formAction} className="w-full max-w-md rounded-3xl border border-white/10 bg-white/[0.06] p-7 shadow-2xl">
-        <div className="mb-7 text-center">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 via-violet-500 to-fuchsia-500 text-xl font-extrabold shadow-lg">
-            A
-          </div>
-          <div className="text-xl font-extrabold tracking-tight">AfriLead</div>
-          <p className="mt-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">
-            Cockpit commercial
+    <AuthLayout>
+      <div className="rounded-3xl border border-white/10 bg-ink-900/70 p-7 shadow-[0_30px_80px_-30px_rgba(0,0,0,0.85)] backdrop-blur-xl sm:p-8">
+        <div className="mb-7">
+          <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-brand-300">Espace client</p>
+          <h1 className="mt-2 font-display text-2xl font-extrabold tracking-tight text-white sm:text-[1.7rem]">
+            Bon retour sur AfriLead
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            Connectez-vous pour retrouver vos prospects, vos conversations et votre agent WhatsApp.
           </p>
-          <h1 className="mt-4 text-2xl font-bold">Se connecter</h1>
         </div>
 
-        <label className="mb-4 block text-sm font-semibold" htmlFor="email">
-          E-mail
-          <input id="email" name="email" type="email" required autoComplete="email"
-            className="mt-2 block w-full rounded-xl border border-white/10 bg-black/20 px-4 py-3 outline-none focus:border-cyan-400" />
-        </label>
+        <form action={formAction} className="space-y-4">
+          <AuthInput
+            id="email"
+            name="email"
+            type="email"
+            label="E-mail"
+            icon={Mail}
+            placeholder="vous@entreprise.com"
+            required
+            autoComplete="email"
+            autoFocus
+          />
 
-        <label className="mb-5 block text-sm font-semibold" htmlFor="password">
-          Mot de passe
-          <input id="password" name="password" type="password" required autoComplete="current-password"
-            className="mt-2 block w-full rounded-xl border border-white/10 bg-black/20 px-4 py-3 outline-none focus:border-cyan-400" />
-        </label>
+          <AuthInput
+            id="password"
+            name="password"
+            type="password"
+            label="Mot de passe"
+            icon={Lock}
+            placeholder="Votre mot de passe"
+            required
+            autoComplete="current-password"
+          />
 
-        {state?.error ? <p className="mb-4 rounded-xl bg-red-500/10 px-4 py-3 text-sm text-red-300">{state.error}</p> : null}
+          {state?.error ? (
+            <p
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/10 px-3.5 py-3 text-sm text-red-200"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              {state.error}
+            </p>
+          ) : null}
 
-        <button type="submit" disabled={isPending}
-          className="w-full rounded-xl bg-cyan-500 px-4 py-3 font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-60">
-          {isPending ? 'Connexion…' : 'Se connecter'}
-        </button>
+          <button
+            type="submit"
+            disabled={isPending}
+            className="group flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-brand-500 via-violet-500 to-fuchsia-500 px-4 py-3 text-sm font-bold text-white shadow-[0_14px_30px_-12px_rgba(139,92,246,0.9)] transition-all hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 focus-visible:ring-offset-2 focus-visible:ring-offset-ink-950 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isPending ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                Connexion…
+              </>
+            ) : (
+              <>
+                Se connecter
+                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+              </>
+            )}
+          </button>
+        </form>
 
-        <p className="mt-5 text-center text-sm text-slate-400">
-          Nouveau ? <Link className="text-cyan-300 hover:underline" href="/auth/sign-up">Créer un compte</Link>
-        </p>
-      </form>
-    </main>
+        <div className="my-6 flex items-center gap-3" aria-hidden="true">
+          <span className="h-px flex-1 bg-white/10" />
+          <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Nouveau sur AfriLead ?</span>
+          <span className="h-px flex-1 bg-white/10" />
+        </div>
+
+        <Link
+          href="/auth/sign-up"
+          className="flex w-full items-center justify-center rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm font-semibold text-slate-200 transition-colors hover:border-white/20 hover:bg-white/[0.07] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+        >
+          Créer un compte gratuit
+        </Link>
+      </div>
+
+      <p className="mt-6 text-center text-xs text-slate-500">
+        Essai Découverte de 7 jours inclus · Aucune carte bancaire requise
+      </p>
+    </AuthLayout>
   );
 }

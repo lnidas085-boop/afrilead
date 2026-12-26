@@ -20,6 +20,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cx } from "@/components/ui";
+import { AfriLeadLogo } from "@/components/AfriLeadLogo";
 import { authClient } from "@/lib/auth/client";
 
 type NavItem = {
@@ -77,28 +78,11 @@ function Brand({ onDark = true, onClick }: { onDark?: boolean; onClick?: () => v
         onDark ? "focus-visible:ring-offset-ink-950" : "focus-visible:ring-offset-white",
       )}
     >
-      <span className="relative flex h-10 w-10 items-center justify-center overflow-hidden rounded-[14px] bg-gradient-to-br from-brand-500 via-violet-500 to-fuchsia-500 text-white shadow-[0_10px_24px_-8px_rgba(139,92,246,0.85)] transition-transform duration-300 group-hover:scale-105">
-        <Sparkles className="h-5 w-5" strokeWidth={2.2} aria-hidden="true" />
-      </span>
-      <span className="leading-tight">
-        <span
-          className={cx(
-            "block font-display text-[17px] font-extrabold tracking-tight",
-            onDark ? "text-white" : "text-slate-900",
-          )}
-        >
-          Afri
-          <span className={onDark ? "text-brand-300" : "text-gradient"}>Lead</span>
-        </span>
-        <span
-          className={cx(
-            "block text-[10px] font-semibold uppercase tracking-[0.2em]",
-            onDark ? "text-slate-500" : "text-slate-400",
-          )}
-        >
-          Cockpit commercial
-        </span>
-      </span>
+      <AfriLeadLogo
+        size="md"
+        onDark={onDark}
+        className="transition-transform duration-300 group-hover:scale-[1.02]"
+      />
     </Link>
   );
 }
