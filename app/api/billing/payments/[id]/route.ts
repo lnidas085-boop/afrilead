@@ -89,6 +89,7 @@ export async function GET(_request: Request, { params }: Context) {
         paymentId: intent.saspay_payment_id,
         status: ["PENDING", "FAILED", "CANCELLED"].includes(status) ? status : "PENDING",
         checkoutUrl: intent.checkout_url,
+        failureReason: status === "FAILED" ? verified.failure_reason : null,
         billing: status === "PENDING" ? undefined : await getBillingSummary(userId),
       });
     } catch (error) {

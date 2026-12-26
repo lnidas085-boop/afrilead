@@ -301,7 +301,16 @@ export default function BillingClient() {
           checkoutUrl: json.checkoutUrl ?? current?.checkoutUrl ?? null,
         }));
         if (json.status === "FAILED") {
-          setFormError("Le paiement a échoué ou a été refusé. Vous pouvez réessayer.");
+          const reason = typeof json.failureReason === "string" ? json.failureReason.trim() : "";
+          if (/non confirm/i.test(reason)) {
+            setFormError(
+              "Paiement non confirmé sur votre téléphone : la demande Mobile Money n'a pas été validée à temps. Vérifiez que votre compte est actif et dispose d'un solde suffisant, puis réessayez en validant la demande (code USSD / notification) dès son apparition.",
+            );
+          } else if (reason) {
+            setFormError(`Le paiement a échoué : ${reason} Vous pouvez réessayer ou choisir un autre opérateur.`);
+          } else {
+            setFormError("Le paiement a échoué ou a été refusé. Vous pouvez réessayer.");
+          }
         } else if (json.status === "CANCELLED") {
           setFormError("Le paiement a été annulé. Vous pouvez relancer un paiement.");
         }

@@ -228,6 +228,7 @@ export type VerifiedPayment = {
   currency: string;
   description: string | null;
   updated_at: string | null;
+  failure_reason: string | null;
 };
 
 export async function verifySasPayPayment(paymentId: string): Promise<VerifiedPayment> {
@@ -245,6 +246,7 @@ export async function verifySasPayPayment(paymentId: string): Promise<VerifiedPa
     currency: String(result.currency ?? "XAF"),
     description: result.description == null ? null : String(result.description),
     updated_at: result.updated_at == null ? null : String(result.updated_at),
+    failure_reason: result.failure_reason == null ? null : String(result.failure_reason),
   };
 }
 
