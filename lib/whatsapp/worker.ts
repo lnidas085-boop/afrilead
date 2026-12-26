@@ -41,6 +41,7 @@ import {
   insertAppointment,
   insertInboundMessage,
   insertOutboundMessage,
+  lastOutboundAtByKinds,
   listBusyAppointments,
   listMessages,
   listStaleRunningJobs,
@@ -55,7 +56,11 @@ import {
   type ConversationRow,
   type JobRow,
 } from "./repo";
-import { queueOwnerAlert, sendWhatsAppTextForSettings } from "./service";
+import {
+  PLATFORM_DAILY_NEW_LIMIT,
+  queueOwnerAlert,
+  sendWhatsAppTextForSettings,
+} from "./service";
 import {
   formatInTimezone,
   generateAvailableSlots,
@@ -70,6 +75,9 @@ const HEARTBEAT_MS = 5000;
 const SESSION_REFRESH_MS = 30_000;
 const STALE_JOB_MS = 5 * 60_000;
 const HOT_COOLDOWN_MS = 12 * 60 * 60_000;
+/** Espacement aléatoire (2 à 4 minutes) entre deux messages proactifs pour protéger le numéro. */
+const PROACTIVE_MIN_GAP_MS = 2 * 60_000;
+const PROACTIVE_MAX_GAP_MS = 4 * 60_000;
 
 type WorkerState = {
   started: boolean;
@@ -367,18 +375,26 @@ async function proactiveDelay(
   if (isQuietHour(now, tz, settings.quietStartHour, settings.quietEndHour)) {
     return nextAllowedProactiveTime(now, tz, settings.quietStartHour, settings.quietEndHour);
   }
-  if (settings.isAdmin) {
-    // Accès administrateur illimité : pas de plafond quotidien de messages proactifs.
-    void conversationId;
-    return null;
-  }
   const { start, end } = localDayRange(now, tz);
   const sentToday = await countOutboundByKind(userId, start.toISOString(), end.toISOString(), ["initial", "followup"]);
-  if (sentToday >= settings.dailyMessageLimit) {
+  // Plafond plateforme appliqué à tous les comptes (y compris administrateur).
+  const effectiveMessageLimit = Math.min(settings.dailyMessageLimit, PLATFORM_DAILY_NEW_LIMIT);
+  if (sentToday >= effectiveMessageLimit) {
     const tomorrow = new Date(end.getTime() + 1000);
     return nextAllowedProactiveTime(tomorrow, tz, settings.quietStartHour, settings.quietEndHour);
   }
-  void conversationId;
+  // Cadence anti-rafale : au minimum 2 à 4 minutes entre deux messages proactifs.
+  const lastProactive = await lastOutboundAtByKinds(userId, ["initial", "followup"]);
+  const lastMs = lastProactive ? Date.parse(lastProactive) : NaN;
+  if (Number.isFinite(lastMs)) {
+    const span = PROACTIVE_MAX_GAP_MS - PROACTIVE_MIN_GAP_MS + 1;
+    const jitter = (Math.abs(Math.trunc(conversationId)) * 9301 + 49297) % span;
+    const gap = PROACTIVE_MIN_GAP_MS + jitter;
+    const nextAllowed = lastMs + gap;
+    if (nextAllowed > now.getTime()) {
+      return new Date(nextAllowed);
+    }
+  }
   return null;
 }
 
@@ -604,11 +620,14 @@ async function sendDecisionReply(userId: string, input: {
 
   await cancelsNoFollowUpIfAppointment(userId, conversationId);
   if (!(await hasConfirmedAppointment(userId, conversationId))) {
-    if (kind === "followup") {
+    if (kind === "initial") {
+      // Après le premier message, l'agent attend la réponse du prospect : aucune relance automatique.
+    } else if (kind === "followup") {
       const nextCount = Number(freshAfterSend.followups_sent) + 1;
       await updateConversation(userId, conversationId, { followupsSent: nextCount });
       if (nextCount < settings.maxFollowups) await scheduleFollowUp(userId, conversationId, settings);
     } else {
+      // Relance possible uniquement après une première réponse du prospect.
       await scheduleFollowUp(userId, conversationId, settings);
     }
   }
@@ -656,14 +675,15 @@ async function processConversationJob(
         await completeJob(userId, Number(job.id));
         return;
       }
-      const lastMessages = await listMessages(userId, conversationId, 5);
+      const lastMessages = await listMessages(userId, conversationId, 50);
       const last = lastMessages[lastMessages.length - 1];
       if (last && last.direction === "in") {
         await completeJob(userId, Number(job.id));
         await ensureReplyQueued(userId, conversationId);
         return;
       }
-      if (!last) {
+      // Jamais de relance tant que le prospect n'a pas répondu au moins une fois.
+      if (!last || !lastMessages.some((message) => message.direction === "in")) {
         await completeJob(userId, Number(job.id));
         return;
       }
@@ -687,6 +707,11 @@ async function processConversationJob(
     if (existing.some((message) => message.direction === "in")) {
       await completeJob(userId, Number(job.id));
       await ensureReplyQueued(userId, conversationId);
+      return;
+    }
+    // Garde-fou : ne jamais envoyer un second premier message sans réponse du prospect.
+    if (existing.some((message) => message.direction === "out" && message.sender === "agent")) {
+      await completeJob(userId, Number(job.id));
       return;
     }
   }

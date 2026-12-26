@@ -967,6 +967,43 @@ async function main() {
               waProSessions.json.sessions.length === 0,
             `${waProSessions.status} ${waProSessions.text.slice(0, 200)}`,
           );
+          const settingsBase = {
+            enabled: false,
+            ownerPhone: "",
+            customPrompt: "",
+            appointmentsEnabled: false,
+            availabilityDays: [1, 2, 3, 4, 5],
+            availabilityStartHour: 9,
+            availabilityEndHour: 17,
+            timezone: "Europe/Paris",
+            dailyNewLimit: 20,
+            dailyMessageLimit: 20,
+            followupsEnabled: true,
+            maxFollowups: 1,
+            followupDelayHours: 24,
+            quietStartHour: 22,
+            quietEndHour: 7,
+          };
+          const waProOverLimit = await request("/api/whatsapp/settings", {
+            method: "PUT",
+            body: { ...settingsBase, dailyNewLimit: 200, dailyMessageLimit: 200 },
+          });
+          check(
+            "Plafond plateforme WhatsApp : 200 contacts/jour refusé",
+            waProOverLimit.status === 400,
+            `${waProOverLimit.status} ${waProOverLimit.text.slice(0, 200)}`,
+          );
+          const waProWithinLimit = await request("/api/whatsapp/settings", {
+            method: "PUT",
+            body: settingsBase,
+          });
+          check(
+            "Plafond plateforme WhatsApp : 20 contacts/jour accepté",
+            waProWithinLimit.status === 200 &&
+              waProWithinLimit.json?.settings?.dailyNewLimit === 20 &&
+              waProWithinLimit.json?.settings?.dailyMessageLimit === 20,
+            `${waProWithinLimit.status} ${waProWithinLimit.text.slice(0, 200)}`,
+          );
 
           await sql.query("UPDATE subscriptions SET current_period_end = now() - interval '1 hour' WHERE user_id = $1", [testUserId]);
           const expiredBilling = await getBilling();

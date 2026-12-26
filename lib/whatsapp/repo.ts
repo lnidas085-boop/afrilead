@@ -823,6 +823,24 @@ export async function countOutboundByKind(
   return count;
 }
 
+/** Date du dernier message proactif de l'agent (initial ou relance) pour un utilisateur. */
+export async function lastOutboundAtByKinds(
+  userId: string,
+  kinds: string[],
+): Promise<string | null> {
+  const rows = await query<{ meta_json: unknown; created_at: Date | string }>(
+    `SELECT meta_json, created_at FROM whatsapp_messages
+     WHERE user_id = $1 AND direction = 'out' AND sender = 'agent' AND status IN ('sent', 'sending')
+     ORDER BY created_at DESC LIMIT 100`,
+    [userId],
+  );
+  for (const row of rows) {
+    const meta = parseJsonValue<{ kind?: unknown }>(row.meta_json, {});
+    if (typeof meta.kind === "string" && kinds.includes(meta.kind)) return toIso(row.created_at);
+  }
+  return null;
+}
+
 /* ----------------------------------- Jobs ---------------------------------- */
 
 export type JobType = "initial" | "reply" | "followup" | "owner_alert";

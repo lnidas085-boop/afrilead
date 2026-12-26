@@ -68,8 +68,8 @@ function formFrom(settings: WhatsAppSettings): FormState {
     availabilityStartHour: settings.availabilityStartHour,
     availabilityEndHour: settings.availabilityEndHour,
     timezone: settings.timezone,
-    dailyNewLimit: settings.dailyNewLimit,
-    dailyMessageLimit: settings.dailyMessageLimit,
+    dailyNewLimit: Math.min(settings.dailyNewLimit, 20),
+    dailyMessageLimit: Math.min(settings.dailyMessageLimit, 20),
     followupsEnabled: settings.followupsEnabled,
     maxFollowups: settings.maxFollowups,
     followupDelayHours: settings.followupDelayHours,
@@ -817,9 +817,11 @@ export default function SettingsPanel({
                     id="wa-daily-new"
                     type="number"
                     min={1}
-                    max={200}
+                    max={20}
                     value={form.dailyNewLimit}
-                    onChange={(event) => update("dailyNewLimit", Number(event.target.value) || 1)}
+                    onChange={(event) =>
+                      update("dailyNewLimit", Math.min(20, Math.max(1, Number(event.target.value) || 1)))
+                    }
                     className={inputBase}
                   />
                 </Field>
@@ -828,9 +830,11 @@ export default function SettingsPanel({
                     id="wa-daily-msg"
                     type="number"
                     min={1}
-                    max={500}
+                    max={20}
                     value={form.dailyMessageLimit}
-                    onChange={(event) => update("dailyMessageLimit", Number(event.target.value) || 1)}
+                    onChange={(event) =>
+                      update("dailyMessageLimit", Math.min(20, Math.max(1, Number(event.target.value) || 1)))
+                    }
                     className={inputBase}
                   />
                 </Field>
@@ -865,8 +869,10 @@ export default function SettingsPanel({
               </div>
               <p className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-500">
                 <Clock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
-                Les heures calmes et les plafonds s&apos;appliquent aux messages proactifs (premier contact et
-                relances), pas aux réponses à un prospect qui écrit.
+                Plafond plateforme : <strong>20 nouveaux prospects par jour maximum</strong> et 20 messages
+                proactifs par jour, pour protéger votre numéro WhatsApp. Les messages sont espacés de 2 à 4
+                minutes. Les heures calmes et les plafonds s&apos;appliquent aux messages proactifs, pas aux
+                réponses à un prospect qui écrit.
               </p>
 
               <div className="mt-4 border-t border-slate-200 pt-4">
@@ -878,10 +884,13 @@ export default function SettingsPanel({
                     className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 accent-brand-600 focus:ring-brand-500"
                   />
                   <span className="min-w-0">
-                    <span className="block text-sm font-semibold text-slate-900">Relances automatiques</span>
+                    <span className="block text-sm font-semibold text-slate-900">
+                      Relances (uniquement après une première réponse du prospect)
+                    </span>
                     <span className="mt-0.5 block text-xs leading-relaxed text-slate-600">
-                      Envoie une relance douce si le prospect ne répond pas. Toute réponse du prospect annule
-                      la relance prévue.
+                      Après le premier message, l&apos;agent attend la réponse du prospect : aucune relance
+                      n&apos;est envoyée sans réponse. Une relance douce n&apos;est possible que si le prospect a
+                      déjà répondu puis n&apos;a plus donné suite. Toute nouvelle réponse annule la relance prévue.
                     </span>
                   </span>
                 </label>
@@ -923,7 +932,8 @@ export default function SettingsPanel({
                 Ne contactez que des prospects pertinents (intérêt commercial légitime ou consentement),
                 respectez les conditions d&apos;utilisation de WhatsApp et le RGPD, et conservez la possibilité
                 de désinscription (STOP). Un envoi massif ou non sollicité peut entraîner un blocage du numéro.
-                L&apos;agent ne fonctionne que lorsque l&apos;application tourne.
+                Le plafond de 20 nouveaux prospects par jour et l&apos;attente d&apos;une réponse avant toute
+                relance sont appliqués automatiquement côté serveur.
               </p>
             </div>
           </div>

@@ -83,6 +83,13 @@ import {
 } from "./repo";
 import { localDayRange, timezoneIsValid } from "./time";
 
+/**
+ * Plafond plateforme non dépassable de nouveaux prospects contactés par jour
+ * (et de messages proactifs), appliqué à tous les comptes y compris administrateurs,
+ * pour limiter le risque de blocage du numéro WhatsApp.
+ */
+export const PLATFORM_DAILY_NEW_LIMIT = 20;
+
 export class WhatsAppServiceError extends Error {
   constructor(
     message: string,
@@ -742,8 +749,8 @@ const settingsInputSchema = z.object({
   availabilityStartHour: z.number().int().min(0).max(23),
   availabilityEndHour: z.number().int().min(1).max(24),
   timezone: z.string().trim().min(1).max(80),
-  dailyNewLimit: z.number().int().min(1).max(200),
-  dailyMessageLimit: z.number().int().min(1).max(500),
+  dailyNewLimit: z.number().int().min(1).max(PLATFORM_DAILY_NEW_LIMIT),
+  dailyMessageLimit: z.number().int().min(1).max(PLATFORM_DAILY_NEW_LIMIT),
   followupsEnabled: z.boolean(),
   maxFollowups: z.number().int().min(0).max(5),
   followupDelayHours: z.number().int().min(1).max(336),
@@ -985,10 +992,9 @@ export async function launchWhatsAppConversations(
   const now = new Date();
   const { start, end } = localDayRange(now, settings.timezone);
   const createdToday = await countConversationsCreated(userId, start.toISOString(), end.toISOString());
-  // Accès administrateur illimité : aucun plafond quotidien de nouveaux contacts.
-  let remaining = settings.isAdmin
-    ? Number.POSITIVE_INFINITY
-    : Math.max(0, settings.dailyNewLimit - createdToday);
+  // Plafond plateforme appliqué à tous les comptes (y compris administrateur) : 20 nouveaux contacts/jour max.
+  const effectiveDailyNewLimit = Math.min(settings.dailyNewLimit, PLATFORM_DAILY_NEW_LIMIT);
+  let remaining = Math.max(0, effectiveDailyNewLimit - createdToday);
 
   const { byPhone, byProspect } = await conversationRowsByUser(userId, 1000);
 
@@ -1009,7 +1015,7 @@ export async function launchWhatsAppConversations(
       skipped.push({
         prospectId,
         name: prospect.name,
-        reason: `Plafond quotidien de nouveaux contacts atteint (${settings.dailyNewLimit}/jour)`,
+        reason: `Plafond quotidien de nouveaux contacts atteint (${effectiveDailyNewLimit}/jour)`,
       });
       continue;
     }
