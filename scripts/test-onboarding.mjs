@@ -139,9 +139,15 @@ async function main() {
 
   const onboardingAgain = await page("/onboarding");
   const loc3 = onboardingAgain.res.headers.get("location") || "";
+  // En dev Next répond 307 ; en build de production (cacheComponents) il répond 200
+  // avec la redirection NEXT_REDIRECT embarquée dans la réponse.
+  const skippedToHome =
+    onboardingAgain.res.status === 307
+      ? loc3.endsWith("/") || loc3.includes("afrilead")
+      : onboardingAgain.text.includes("NEXT_REDIRECT;replace;/;307;");
   check(
     "Onboarding inaccessible une fois terminé",
-    loc3.endsWith("/") || loc3.includes("afrilead") || onboardingAgain.res.status === 307,
+    skippedToHome,
     `status=${onboardingAgain.res.status} loc=${loc3}`,
   );
 
