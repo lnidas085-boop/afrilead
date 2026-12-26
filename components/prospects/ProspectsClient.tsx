@@ -5,12 +5,14 @@ import {
   ChevronRight,
   Download,
   Info,
+  LoaderCircle,
   Mail,
   Phone,
   Plus,
   RotateCcw,
   Search,
   Sparkles,
+  Trash2,
   TriangleAlert,
   Upload,
   Users,
@@ -23,7 +25,7 @@ import ImportModal from "./ImportModal";
 import ExportMenu from "./ExportMenu";
 import { Stars, StatusBadge } from "./StatusBadge";
 import { Alert, EmptyState, PageHeader, Skeleton, cx } from "@/components/ui";
-import { btnGhost, btnPrimary, btnSecondary, cardBase, inputBase } from "@/lib/ui";
+import { btnDangerSolid, btnGhost, btnPrimary, btnSecondary, cardBase, inputBase } from "@/lib/ui";
 import { normalizeText } from "@/lib/csv-import";
 import {
   STATUSES,
@@ -118,53 +120,79 @@ function FilterChip({
   );
 }
 
-function ProspectCard({ prospect, onOpen }: { prospect: Prospect; onOpen: () => void }) {
+function ProspectCard({
+  prospect,
+  onOpen,
+  selected,
+  onToggleSelect,
+}: {
+  prospect: Prospect;
+  onOpen: () => void;
+  selected: boolean;
+  onToggleSelect: () => void;
+}) {
   const subtitle = [prospect.sector, prospect.city].filter(Boolean).join(" · ");
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="group flex h-full w-full flex-col gap-3 rounded-2xl bg-white p-4 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] ring-1 ring-slate-900/[0.06] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lift hover:ring-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+    <div
+      className={cx(
+        "group relative flex h-full w-full flex-col gap-3 rounded-2xl bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] ring-1 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lift",
+        selected ? "ring-2 ring-rose-300" : "ring-slate-900/[0.06] hover:ring-brand-200",
+      )}
     >
       <div className="flex items-start gap-3">
-        <Avatar name={prospect.name} id={prospect.id} className="h-10 w-10 text-[13px]" />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold text-slate-900">{prospect.name}</p>
-          <p className="mt-0.5 truncate text-xs text-slate-500">
-            {subtitle || "Secteur et ville non renseignés"}
-          </p>
-        </div>
-        <StatusBadge status={prospect.status} size="sm" />
-      </div>
-
-      <div className="space-y-1 border-t border-slate-100 pt-3 text-xs">
-        <p className="flex items-center gap-1.5 text-slate-600">
-          <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
-          <span className="truncate">
-            {prospect.email || <span className="text-slate-300">Email non renseigné</span>}
-          </span>
-        </p>
-        <p className="flex items-center gap-1.5 tabular-nums text-slate-600">
-          <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
-          <span className="truncate">
-            {prospect.phone || <span className="text-slate-300">Téléphone non renseigné</span>}
-          </span>
-        </p>
-      </div>
-
-      <div className="mt-auto flex items-center justify-between gap-2 pt-1">
-        <Stars rating={prospect.rating} />
-        {prospect.source ? (
-          <span className="min-w-0 truncate text-[11px] text-slate-400">Source : {prospect.source}</span>
-        ) : (
-          <span className="text-[11px] text-slate-300">Source non renseignée</span>
-        )}
-        <ChevronRight
-          className="h-4 w-4 shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5 group-hover:text-brand-600"
-          aria-hidden="true"
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={onToggleSelect}
+          aria-label={`Sélectionner ${prospect.name}`}
+          className="mt-2.5 h-4 w-4 shrink-0 cursor-pointer accent-rose-600"
         />
+        <button
+          type="button"
+          onClick={onOpen}
+          className="flex min-w-0 flex-1 items-start gap-3 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        >
+          <Avatar name={prospect.name} id={prospect.id} className="h-10 w-10 text-[13px]" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-semibold text-slate-900">{prospect.name}</span>
+            <span className="mt-0.5 block truncate text-xs text-slate-500">
+              {subtitle || "Secteur et ville non renseignés"}
+            </span>
+          </span>
+          <StatusBadge status={prospect.status} size="sm" />
+        </button>
       </div>
-    </button>
+
+      <button type="button" onClick={onOpen} className="block text-left focus-visible:outline-none">
+        <span className="block space-y-1 border-t border-slate-100 pt-3 text-xs">
+          <span className="flex items-center gap-1.5 text-slate-600">
+            <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+            <span className="truncate">
+              {prospect.email || <span className="text-slate-300">Email non renseigné</span>}
+            </span>
+          </span>
+          <span className="flex items-center gap-1.5 tabular-nums text-slate-600">
+            <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+            <span className="truncate">
+              {prospect.phone || <span className="text-slate-300">Téléphone non renseigné</span>}
+            </span>
+          </span>
+        </span>
+
+        <span className="mt-3 flex items-center justify-between gap-2 pt-1">
+          <Stars rating={prospect.rating} />
+          {prospect.source ? (
+            <span className="min-w-0 truncate text-[11px] text-slate-400">Source : {prospect.source}</span>
+          ) : (
+            <span className="text-[11px] text-slate-300">Source non renseignée</span>
+          )}
+          <ChevronRight
+            className="h-4 w-4 shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5 group-hover:text-brand-600"
+            aria-hidden="true"
+          />
+        </span>
+      </button>
+    </div>
   );
 }
 
@@ -185,6 +213,10 @@ export default function ProspectsClient() {
   const [addBusy, setAddBusy] = useState(false);
   const [addError, setAddError] = useState("");
   const [importOpen, setImportOpen] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [deleteIds, setDeleteIds] = useState<number[] | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   const loadProspects = useCallback(async (showSpinner: boolean) => {
     if (showSpinner) setLoading(true);
@@ -192,7 +224,14 @@ export default function ProspectsClient() {
       const res = await fetch("/api/prospects", { cache: "no-store" });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.error || "Impossible de charger les prospects.");
-      setProspects(data as Prospect[]);
+      const list = data as Prospect[];
+      setProspects(list);
+      setSelectedIds((prev) => {
+        if (prev.size === 0) return prev;
+        const existing = new Set(list.map((p) => p.id));
+        const next = new Set([...prev].filter((id) => existing.has(id)));
+        return next.size === prev.size ? prev : next;
+      });
       setLoadError("");
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : "Impossible de charger les prospects.");
@@ -284,7 +323,65 @@ export default function ProspectsClient() {
 
   function handleDeleted(id: number) {
     setProspects((prev) => prev.filter((p) => p.id !== id));
+    setSelectedIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
     setSelectedId(null);
+  }
+
+  const filteredIds = useMemo(() => filtered.map((p) => p.id), [filtered]);
+  const allSelected = filteredIds.length > 0 && filteredIds.every((id) => selectedIds.has(id));
+
+  function toggleSelect(id: number) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    setSelectedIds((prev) => {
+      if (allSelected) return new Set();
+      return new Set([...prev, ...filteredIds]);
+    });
+  }
+
+  function askDelete(ids: number[]) {
+    if (ids.length === 0) return;
+    setDeleteError("");
+    setDeleteIds(ids);
+  }
+
+  async function confirmDelete() {
+    if (!deleteIds || deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      const res = await fetch("/api/prospects/bulk-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: deleteIds }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || "La suppression a échoué.");
+      const removed = new Set(deleteIds);
+      setProspects((prev) => prev.filter((p) => !removed.has(p.id)));
+      setSelectedIds((prev) => {
+        const next = new Set([...prev].filter((id) => !removed.has(id)));
+        return next;
+      });
+      setSelectedId((current) => (current !== null && removed.has(current) ? null : current));
+      setDeleteIds(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "La suppression a échoué.");
+    } finally {
+      setDeleteBusy(false);
+    }
   }
 
   const aiConfigured = aiStatus?.configured === true;
@@ -369,6 +466,31 @@ export default function ProspectsClient() {
         {/* Barre d'outils */}
         <div className="border-b border-slate-900/[0.06] p-3.5 sm:p-4 xl:px-5">
           <div className="flex flex-col gap-3">
+            {selectedIds.size > 0 ? (
+              <div className="flex animate-fade-in flex-wrap items-center justify-between gap-2 rounded-xl bg-rose-50/80 px-3 py-2 ring-1 ring-inset ring-rose-200/80">
+                <p className="text-xs font-semibold text-rose-900" aria-live="polite">
+                  {selectedIds.size} prospect{selectedIds.size > 1 ? "s" : ""} sélectionné
+                  {selectedIds.size > 1 ? "s" : ""}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds(new Set())}
+                    className={btnGhost + " px-2.5 py-1.5 text-xs"}
+                  >
+                    Tout désélectionner
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => askDelete([...selectedIds])}
+                    className={btnDangerSolid + " px-3 py-1.5 text-xs"}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Supprimer la sélection
+                  </button>
+                </div>
+              </div>
+            ) : null}
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="relative w-full sm:max-w-md">
                 <Search
@@ -399,6 +521,15 @@ export default function ProspectsClient() {
                 <p className="shrink-0 text-xs font-medium text-slate-500" aria-live="polite">
                   {resultLabel}
                 </p>
+                {filtered.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={toggleAll}
+                    className={btnGhost + " px-2 py-1.5 text-xs"}
+                  >
+                    {allSelected ? "Tout désélectionner" : "Tout sélectionner"}
+                  </button>
+                ) : null}
                 {filtersActive ? (
                   <button
                     type="button"
@@ -517,18 +648,28 @@ export default function ProspectsClient() {
             <div className="hidden overflow-hidden xl:block">
               <table className="w-full table-fixed border-collapse text-left">
                 <colgroup>
-                  <col className="w-[21%]" />
+                  <col className="w-[4%]" />
+                  <col className="w-[18%]" />
                   <col className="w-[11%]" />
                   <col className="w-[9%]" />
-                  <col className="w-[19%]" />
+                  <col className="w-[17%]" />
                   <col className="w-[9%]" />
                   <col className="w-[12%]" />
                   <col className="w-[14%]" />
-                  <col className="w-[5%]" />
+                  <col className="w-[6%]" />
                 </colgroup>
                 <thead>
                   <tr className="border-b border-slate-900/[0.06] bg-slate-50/80 text-[10.5px] font-bold uppercase tracking-[0.1em] text-slate-500">
-                    <th scope="col" className="px-3 py-2.5 pl-4">
+                    <th scope="col" className="py-2.5 pl-4 pr-1">
+                      <input
+                        type="checkbox"
+                        checked={allSelected}
+                        onChange={toggleAll}
+                        aria-label={allSelected ? "Tout désélectionner" : "Tout sélectionner"}
+                        className="h-4 w-4 cursor-pointer accent-rose-600 align-middle"
+                      />
+                    </th>
+                    <th scope="col" className="px-3 py-2.5">
                       Nom
                     </th>
                     <th scope="col" className="px-3 py-2.5">
@@ -559,9 +700,21 @@ export default function ProspectsClient() {
                     <tr
                       key={p.id}
                       onClick={() => setSelectedId(p.id)}
-                      className="group cursor-pointer transition-colors hover:bg-brand-50/40"
+                      className={cx(
+                        "group cursor-pointer transition-colors",
+                        selectedIds.has(p.id) ? "bg-rose-50/50 hover:bg-rose-50/70" : "hover:bg-brand-50/40",
+                      )}
                     >
-                      <td className="min-w-0 py-3 pl-4 pr-3">
+                      <td className="py-3 pl-4 pr-1" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.has(p.id)}
+                          onChange={() => toggleSelect(p.id)}
+                          aria-label={`Sélectionner ${p.name}`}
+                          className="h-4 w-4 cursor-pointer accent-rose-600 align-middle"
+                        />
+                      </td>
+                      <td className="min-w-0 px-2 py-3 pr-3">
                         <div className="flex min-w-0 items-center gap-3">
                           <Avatar name={p.name} id={p.id} />
                           <button
@@ -629,7 +782,12 @@ export default function ProspectsClient() {
               <ul className="grid gap-3 sm:grid-cols-2 lg:gap-4">
                 {filtered.map((p) => (
                   <li key={p.id} className="min-w-0">
-                    <ProspectCard prospect={p} onOpen={() => setSelectedId(p.id)} />
+                    <ProspectCard
+                      prospect={p}
+                      onOpen={() => setSelectedId(p.id)}
+                      selected={selectedIds.has(p.id)}
+                      onToggleSelect={() => toggleSelect(p.id)}
+                    />
                   </li>
                 ))}
               </ul>
@@ -640,8 +798,8 @@ export default function ProspectsClient() {
 
       <p className="flex items-start gap-2 px-1 text-xs leading-relaxed text-slate-500">
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
-        Astuce : cliquez sur une ligne pour ouvrir la fiche du prospect, générer le message, le modifier puis ouvrir
-        votre messagerie ou WhatsApp.
+        Astuce : cliquez sur une ligne pour ouvrir la fiche du prospect, ou cochez plusieurs lignes puis
+        « Supprimer la sélection » pour les effacer d&apos;un coup.
       </p>
 
       {/* Fenêtre d'ajout */}
@@ -670,6 +828,82 @@ export default function ProspectsClient() {
         onClose={() => setImportOpen(false)}
         onImported={() => void loadProspects(false)}
       />
+
+      {/* Confirmation de suppression */}
+      <Modal
+        open={deleteIds !== null}
+        onClose={() => {
+          if (!deleteBusy) {
+            setDeleteIds(null);
+            setDeleteError("");
+          }
+        }}
+        title={
+          deleteIds && deleteIds.length > 1
+            ? `Supprimer ${deleteIds.length} prospects ?`
+            : "Supprimer ce prospect ?"
+        }
+        subtitle="Cette action est définitive : les fiches et leurs brouillons associés seront effacés."
+        maxWidth="max-w-lg"
+      >
+        {deleteIds ? (
+          <div className="space-y-4">
+            <ul className="max-h-48 space-y-1.5 overflow-y-auto rounded-xl bg-slate-50 p-3 text-sm text-slate-700 ring-1 ring-inset ring-slate-200/80">
+              {deleteIds.slice(0, 8).map((id) => {
+                const target = prospects.find((p) => p.id === id);
+                return (
+                  <li key={id} className="flex items-center gap-2">
+                    <Trash2 className="h-3.5 w-3.5 shrink-0 text-rose-500" aria-hidden="true" />
+                    <span className="truncate font-medium">{target?.name ?? `Prospect #${id}`}</span>
+                  </li>
+                );
+              })}
+              {deleteIds.length > 8 ? (
+                <li className="pl-5 text-xs text-slate-500">… et {deleteIds.length - 8} autre(s)</li>
+              ) : null}
+            </ul>
+            {deleteError ? (
+              <p
+                role="alert"
+                className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-sm font-medium text-rose-800 ring-1 ring-inset ring-rose-200"
+              >
+                {deleteError}
+              </p>
+            ) : null}
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                className={btnSecondary}
+                onClick={() => {
+                  setDeleteIds(null);
+                  setDeleteError("");
+                }}
+                disabled={deleteBusy}
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                className={btnDangerSolid}
+                onClick={() => void confirmDelete()}
+                disabled={deleteBusy}
+                aria-busy={deleteBusy}
+              >
+                {deleteBusy ? (
+                  <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                )}
+                {deleteBusy
+                  ? "Suppression…"
+                  : deleteIds.length > 1
+                    ? `Supprimer les ${deleteIds.length} prospects`
+                    : "Supprimer définitivement"}
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
 
       {/* Fiche prospect */}
       <ProspectPanel

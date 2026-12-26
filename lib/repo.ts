@@ -284,6 +284,19 @@ export async function deleteProspect(userId: string, id: number): Promise<boolea
   return rows.length > 0;
 }
 
+/** Supprime plusieurs prospects de l'utilisateur (et leurs brouillons en cascade). */
+export async function deleteProspects(userId: string, ids: number[]): Promise<number> {
+  const valid = Array.from(
+    new Set(ids.filter((id) => Number.isInteger(id) && id > 0 && Number.isSafeInteger(id))),
+  ).slice(0, 500);
+  if (valid.length === 0) return 0;
+  const rows = await query(
+    "DELETE FROM prospects WHERE user_id = $1 AND id = ANY($2::int[]) RETURNING id",
+    [userId, valid],
+  );
+  return rows.length;
+}
+
 /* ---------------------------------- Brouillons ----------------------------- */
 
 type DraftRow = {
