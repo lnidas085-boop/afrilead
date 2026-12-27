@@ -3,6 +3,7 @@ import { getPublicAiStatus } from "../ai";
 import { firstIssue } from "../api";
 import { normalizePhone } from "../phone";
 import { getProfile, getProspect, listProspects } from "../repo";
+import { trackServerEvent } from "../analytics/server";
 import {
   WHATSAPP_PROVIDER_LABELS,
   WHATSAPP_PROVIDERS,
@@ -142,6 +143,20 @@ async function sessionInfoForUser(userId: string): Promise<WhatsAppSessionInfo |
   };
 }
 
+async function trackSessionConnected(
+  userId: string,
+  sessionId: string | null | undefined,
+  provider: WhatsAppProvider,
+): Promise<void> {
+  if (!sessionId) return;
+  await trackServerEvent(
+    userId,
+    "whatsapp_session_connected",
+    { provider },
+    { dedupeKey: `whatsapp_session_connected:${userId}:${sessionId}` },
+  );
+}
+
 export async function getWhatsAppStatus(
   userId: string,
   probe = false,
@@ -180,6 +195,7 @@ export async function getWhatsAppStatus(
             name: displayName,
             error: live.lastError,
           });
+          if (live.status === "CONNECTED") await trackSessionConnected(userId, settings.sessionId, "evolution");
           probeResult =
             live.status === "CONNECTED"
               ? { ok: true, message: "Connexion Evolution API OK : la session WhatsApp est connectée." }
@@ -211,6 +227,7 @@ export async function getWhatsAppStatus(
             name: live.name || undefined,
             error: live.lastError,
           });
+          if (live.status === "CONNECTED") await trackSessionConnected(userId, settings.sessionId, "waaconnect");
           probeResult =
             live.status === "CONNECTED"
               ? { ok: true, message: "Connexion WaaConnect OK : la session WhatsApp est connectée." }
@@ -503,6 +520,7 @@ export async function connectWhatsAppSession(userId: string): Promise<WhatsAppSe
           name: displayName,
           error: null,
         });
+        await trackSessionConnected(userId, settings.sessionId, "evolution");
       } else {
         const qr = await getEvolutionQr(settings.sessionId);
         const state = qr.status !== "UNKNOWN" ? qr.status : "CONNECTING";
@@ -531,6 +549,7 @@ export async function connectWhatsAppSession(userId: string): Promise<WhatsAppSe
       name: session.name || undefined,
       error: session.lastError,
     });
+    if (session.status === "CONNECTED") await trackSessionConnected(userId, settings.sessionId, "waaconnect");
   } catch (error) {
     const message = error instanceof Error ? error.message : "Connexion impossible.";
     await updateWhatsAppSessionState(userId, "waaconnect", { state: "ERROR", error: message });
@@ -558,6 +577,7 @@ export async function getWhatsAppQrCode(userId: string): Promise<WhatsAppQrRespo
         error: live.lastError,
       });
       if (live.status === "CONNECTED") {
+        await trackSessionConnected(userId, settings.sessionId, "evolution");
         return { status: "CONNECTED", qrCode: null, phone: live.phone, error: null };
       }
       const qr = await getEvolutionQr(settings.sessionId);
@@ -590,6 +610,7 @@ export async function getWhatsAppQrCode(userId: string): Promise<WhatsAppQrRespo
       error: status.lastError,
     });
     if (status.status === "CONNECTED") {
+      await trackSessionConnected(userId, settings.sessionId, "waaconnect");
       return { status: "CONNECTED", qrCode: null, phone: status.phone, error: null };
     }
     const qr = await getWaaSessionQr(settings.sessionId);
@@ -1035,6 +1056,12 @@ export async function launchWhatsAppConversations(
     });
     remaining -= 1;
     launched.push({ prospectId: prospect.id, conversationId: Number(conversation.id), name: prospect.name });
+  }
+  if (launched.length > 0) {
+    await trackServerEvent(userId, "whatsapp_campaign_launched", {
+      launched: launched.length,
+      skipped: skipped.length,
+    });
   }
   return { launched, skipped };
 }

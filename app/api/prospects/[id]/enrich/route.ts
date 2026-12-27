@@ -5,6 +5,7 @@ import { consumeCounters, refundCounters } from "@/lib/billing-service";
 import { enrichProspectFromWeb } from "@/lib/enrichment";
 import { FirecrawlError, isFirecrawlConfigured } from "@/lib/firecrawl";
 import { getProfile, getProspect, updateProspectDescription } from "@/lib/repo";
+import { trackServerEvent } from "@/lib/analytics/server";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -46,6 +47,10 @@ export async function POST(_request: Request, { params }: Context) {
         await refundCounters(userId, consumed.periodStart, { enrichments: 1, aiCredits: 2 });
         return jsonError("Prospect introuvable.", 404);
       }
+      await trackServerEvent(userId, "enrichment_completed", {
+        sources: result.sources.length,
+        mode: result.generatedBy,
+      });
       return Response.json({
         prospect: updated,
         sources: result.sources,

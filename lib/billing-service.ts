@@ -1,6 +1,7 @@
 import { query, nowIso } from "./db";
 import { BillingError, PLANS, isPlanSlug, type PlanLimits, type PlanSlug } from "./billing";
 import { isUnlimitedAccountEmail, isWhatsAppAdminEmail } from "./whatsapp/access";
+import { trackServerEvent } from "./analytics/server";
 
 /** Vrai si le compte (par e-mail) est un compte sans aucun plafond ni décompte. */
 async function isUnlimitedUser(userId: string): Promise<boolean> {
@@ -77,15 +78,19 @@ export function planOf(subscription: SubscriptionRow) {
 
 /** Crée (une seule fois) l'essai Découverte de 7 jours puis expire automatiquement les périodes échues. */
 export async function getOrCreateSubscription(userId: string): Promise<SubscriptionRow> {
-  await query(
+  const createdTrial = await query<{ user_id: string }>(
     `INSERT INTO subscriptions
        (user_id, plan, status, billing_period, trial_started_at, trial_ends_at,
         current_period_start, current_period_end, created_at, updated_at)
      VALUES ($1, 'trial', 'active', 'trial', now(), now() + interval '7 days',
         now(), now() + interval '7 days', now(), now())
-     ON CONFLICT (user_id) DO NOTHING`,
+     ON CONFLICT (user_id) DO NOTHING
+     RETURNING user_id`,
     [userId],
   );
+  if (createdTrial.length > 0) {
+    await trackServerEvent(userId, "trial_started", {}, { dedupeKey: `trial:${userId}` });
+  }
   await query(
     `UPDATE subscriptions
         SET status = 'expired', updated_at = now()
@@ -452,6 +457,12 @@ export async function activateSubscriptionFromIntent(intentId: number): Promise<
     [intentId],
   );
   if (!rows[0]) return { activated: false };
+  await trackServerEvent(
+    rows[0].user_id,
+    "payment_succeeded",
+    { plan: rows[0].plan, period: rows[0].billing_period, intentId },
+    { dedupeKey: `payment:intent:${intentId}` },
+  );
   return { activated: true, plan: rows[0].plan };
 }
 

@@ -4,6 +4,7 @@ import { requireUserId } from "@/lib/auth/current-user";
 import { PLANS } from "@/lib/billing";
 import { getBillingSummary } from "@/lib/billing-service";
 import { isSasPayConfigured } from "@/lib/saspay";
+import { isAnalyticsAdminUser } from "@/lib/analytics/server";
 
 export async function GET() {
   await connection();
@@ -14,6 +15,7 @@ export async function GET() {
       billing,
       plans: PLANS,
       saspayConfigured: isSasPayConfigured(),
+      analyticsAdmin: await isAnalyticsAdminUser(userId),
     });
   } catch (error) {
     return serverError(error);

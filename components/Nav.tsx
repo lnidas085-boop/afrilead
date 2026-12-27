@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   Building2,
+  ChartColumn,
   CreditCard,
   FileSearch,
   LayoutDashboard,
@@ -55,11 +56,26 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
 
 type AiStatus = { configured: boolean; model: string };
 
-function visibleGroups(whatsappAllowed: boolean): { title: string; items: NavItem[] }[] {
-  return GROUPS.map((group) => ({
+const ADMIN_ITEMS: NavItem[] = [
+  {
+    href: "/admin/analytics",
+    label: "Analytics",
+    description: "Visiteurs, parcours, conversion",
+    icon: ChartColumn,
+    chip: "ADMIN",
+  },
+];
+
+function visibleGroups(
+  whatsappAllowed: boolean,
+  analyticsAdmin: boolean,
+): { title: string; items: NavItem[] }[] {
+  const groups = GROUPS.map((group) => ({
     ...group,
     items: group.items.filter((item) => item.href !== "/whatsapp" || whatsappAllowed),
   }));
+  if (analyticsAdmin) groups.push({ title: "Administration", items: ADMIN_ITEMS });
+  return groups;
 }
 
 function isActivePath(pathname: string, href: string): boolean {
@@ -91,14 +107,16 @@ function NavLinks({
   pathname,
   onNavigate,
   whatsappAllowed,
+  analyticsAdmin,
 }: {
   pathname: string;
   onNavigate?: () => void;
   whatsappAllowed: boolean;
+  analyticsAdmin: boolean;
 }) {
   return (
     <div className="space-y-7">
-      {visibleGroups(whatsappAllowed).map((group) => (
+      {visibleGroups(whatsappAllowed, analyticsAdmin).map((group) => (
         <div key={group.title}>
           <p className="mb-2 px-3 text-[10.5px] font-bold uppercase tracking-[0.16em] text-slate-500">
             {group.title}
@@ -235,6 +253,7 @@ export default function Nav() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const [whatsappAllowed, setWhatsappAllowed] = useState(false);
+  const [analyticsAdmin, setAnalyticsAdmin] = useState(false);
   const isAuthPage = pathname.startsWith("/auth") || pathname.startsWith("/onboarding");
 
   useEffect(() => {
@@ -244,6 +263,7 @@ export default function Nav() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled || !data?.billing) return;
+        setAnalyticsAdmin(data.analyticsAdmin === true);
         setWhatsappAllowed(
           typeof data.billing.whatsappAccess === "boolean"
             ? data.billing.whatsappAccess
@@ -319,7 +339,7 @@ export default function Nav() {
         </div>
 
         <nav className="relative min-h-0 flex-1 overflow-y-auto px-4 pb-4" aria-label="Navigation principale">
-          <NavLinks pathname={pathname} whatsappAllowed={whatsappAllowed} />
+          <NavLinks pathname={pathname} whatsappAllowed={whatsappAllowed} analyticsAdmin={analyticsAdmin} />
         </nav>
 
         <div className="relative space-y-3 p-4">
@@ -387,7 +407,12 @@ export default function Nav() {
               </button>
             </div>
             <nav className="relative min-h-0 flex-1 overflow-y-auto px-4 pb-4" aria-label="Navigation principale">
-              <NavLinks pathname={pathname} onNavigate={() => setDrawerOpen(false)} whatsappAllowed={whatsappAllowed} />
+              <NavLinks
+                pathname={pathname}
+                onNavigate={() => setDrawerOpen(false)}
+                whatsappAllowed={whatsappAllowed}
+                analyticsAdmin={analyticsAdmin}
+              />
             </nav>
             <div className="relative space-y-3 p-4">
               <AiStatusCard status={aiStatus} />

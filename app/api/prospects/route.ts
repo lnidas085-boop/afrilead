@@ -3,6 +3,7 @@ import { firstIssue, jsonError, readJson, serverError } from "@/lib/api";
 import { requireUserId } from "@/lib/auth/current-user";
 import { createProspect, listProspects } from "@/lib/repo";
 import { prospectSchema } from "@/lib/schemas";
+import { trackServerEvent } from "@/lib/analytics/server";
 
 export async function GET() {
   await connection();
@@ -21,7 +22,9 @@ export async function POST(request: Request) {
     if (!body.ok) return jsonError("Requête invalide.");
     const parsed = prospectSchema.safeParse(body.data);
     if (!parsed.success) return jsonError(firstIssue(parsed.error));
-    return Response.json(await createProspect(userId, parsed.data), { status: 201 });
+    const created = await createProspect(userId, parsed.data);
+    await trackServerEvent(userId, "prospect_created", { source: "manuel" });
+    return Response.json(created, { status: 201 });
   } catch (error) {
     return serverError(error);
   }

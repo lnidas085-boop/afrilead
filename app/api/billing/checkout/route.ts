@@ -5,6 +5,7 @@ import { firstIssue, jsonError, readJson, serverError } from "@/lib/api";
 import { requireUserId } from "@/lib/auth/current-user";
 import { getPlanAmount, PLANS } from "@/lib/billing";
 import { getUserContact } from "@/lib/billing-service";
+import { trackServerEvent } from "@/lib/analytics/server";
 import { query } from "@/lib/db";
 import {
   createCheckoutSession,
@@ -114,6 +115,12 @@ export async function POST(request: Request) {
         ],
       );
 
+      await trackServerEvent(
+        userId,
+        "checkout_started",
+        { plan, period, amount },
+        { dedupeKey: `checkout:intent:${intentId}` },
+      );
       return Response.json(
         {
           intentId,

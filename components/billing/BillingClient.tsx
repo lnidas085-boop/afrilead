@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Badge, PageHeader, SectionHeading, Skeleton, cx } from "@/components/ui";
 import { btnPrimary, btnSecondary, cardBase, inputBase, labelBase } from "@/lib/ui";
+import { trackClientEvent } from "@/lib/analytics/client";
 
 type PlanSlug = "trial" | "solo" | "pro" | "business";
 type PaidPlan = "solo" | "pro" | "business";
@@ -362,6 +363,7 @@ export default function BillingClient() {
     setSuccessMessage(null);
     const trimmedPhone = phone.trim();
     setSubmitting(true);
+    trackClientEvent("checkout_clicked", { plan: selectedPlan, period });
     try {
       const res = await fetch("/api/billing/checkout", {
         method: "POST",

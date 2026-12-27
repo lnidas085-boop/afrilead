@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { getPublicAiStatus } from "../ai";
 import { normalizePhone } from "../phone";
 import { getProfile, getProspect } from "../repo";
+import { trackServerEvent } from "../analytics/server";
 import type { Prospect, WhatsAppMessage, WhatsAppSettings, WhatsAppTemperature } from "../types";
 import {
   AgentAiError,
@@ -336,6 +337,16 @@ export async function processIncomingItem(
   if (status === "opted_out") return;
   if (status === "closed") return;
 
+  await trackServerEvent(
+    userId,
+    "whatsapp_reply_received",
+    {
+      conversationId: Number(row.id),
+      prospectId: fresh.prospect_id === null ? null : Number(fresh.prospect_id),
+    },
+    { dedupeKey: `whatsapp_reply:${key}` },
+  );
+
   if (isOptOutMessage(content)) {
     await updateConversation(userId, Number(row.id), {
       status: "opted_out",
@@ -344,6 +355,12 @@ export async function processIncomingItem(
       lastInboundAt: receivedAt,
     });
     await cancelPendingJobs(userId, Number(row.id));
+    await trackServerEvent(
+      userId,
+      "whatsapp_opted_out",
+      { conversationId: Number(row.id) },
+      { dedupeKey: `whatsapp_optout:${row.id}:${key}` },
+    );
     return;
   }
 
@@ -433,6 +450,22 @@ async function sendAgentMessage(userId: string, input: {
       "Contacté",
     );
   }
+  const eventName =
+    kind === "initial"
+      ? "whatsapp_initial_sent"
+      : kind === "followup"
+        ? "whatsapp_followup_sent"
+        : "whatsapp_reply_sent";
+  await trackServerEvent(
+    userId,
+    eventName,
+    {
+      conversationId: Number(conversation.id),
+      prospectId: conversation.prospect_id === null ? null : Number(conversation.prospect_id),
+      kind,
+    },
+    { dedupeKey: `whatsapp_out:${messageId}` },
+  );
 }
 
 async function agentContextFor(
@@ -483,6 +516,10 @@ async function maybeNotifyHot(
   if (decision.temperature !== "hot") return;
   const last = conversation.last_hot_notified_at ? Date.parse(conversation.last_hot_notified_at) : NaN;
   if (Number.isFinite(last) && Date.now() - last < HOT_COOLDOWN_MS) return;
+  await trackServerEvent(userId, "whatsapp_lead_hot", {
+    conversationId: Number(conversation.id),
+    prospectId: conversation.prospect_id === null ? null : Number(conversation.prospect_id),
+  });
   const reason = decision.humanReason
     ? `Lead chaud (${decision.humanReason.slice(0, 120)})`
     : "Lead chaud — intérêt marqué détecté";
@@ -533,6 +570,10 @@ async function sendDecisionReply(userId: string, input: {
       statusReason: "Désinscription détectée par l'IA — ne plus contacter.",
     });
     await cancelPendingJobs(userId, conversationId);
+    await trackServerEvent(userId, "whatsapp_opted_out", {
+      conversationId,
+      detectedBy: "ia",
+    });
     return;
   }
 
@@ -567,6 +608,11 @@ async function sendDecisionReply(userId: string, input: {
       temperature,
       summary,
     );
+    await trackServerEvent(userId, "whatsapp_needs_human", {
+      conversationId,
+      reason: (humanReason || "Intervention humaine requise.").slice(0, 180),
+      temperature,
+    });
     const fresh = (await getConversationRow(userId, conversationId)) ?? row;
     if (decision.appointmentAction === "confirm" || temperature === "hot") {
       await maybeNotifyHot(userId, fresh, { ...decision, temperature: "hot", humanReason }, summary);
@@ -616,6 +662,11 @@ async function sendDecisionReply(userId: string, input: {
       );
     }
     await notifyAppointment(userId, freshAfterSend, summary, matchedSlot.label);
+    await trackServerEvent(userId, "whatsapp_appointment_booked", {
+      conversationId,
+      prospectId: freshAfterSend.prospect_id === null ? null : Number(freshAfterSend.prospect_id),
+      slot: matchedSlot.startsAt,
+    });
   }
 
   await cancelsNoFollowUpIfAppointment(userId, conversationId);
@@ -752,6 +803,7 @@ async function processConversationJob(
         statusReason: "Désinscription détectée par l'IA — ne plus contacter.",
       });
       await cancelPendingJobs(userId, conversationId);
+      await trackServerEvent(userId, "whatsapp_opted_out", { conversationId, detectedBy: "ia", kind: "followup" });
       await completeJob(userId, Number(job.id));
       return;
     }
@@ -898,6 +950,14 @@ async function refreshSessionIfDue(userId: string, settings: WhatsAppSettings): 
         name: displayName,
         error: live.lastError,
       });
+      if (live.status === "CONNECTED") {
+        await trackServerEvent(
+          userId,
+          "whatsapp_session_connected",
+          { provider: "evolution" },
+          { dedupeKey: `whatsapp_session_connected:${userId}:${settings.sessionId}` },
+        );
+      }
       return live.status === "CONNECTED";
     }
     const live = await getWaaSessionStatus(settings.sessionId);
@@ -907,6 +967,14 @@ async function refreshSessionIfDue(userId: string, settings: WhatsAppSettings): 
       name: live.name || undefined,
       error: live.lastError,
     });
+    if (live.status === "CONNECTED") {
+      await trackServerEvent(
+        userId,
+        "whatsapp_session_connected",
+        { provider: "waaconnect" },
+        { dedupeKey: `whatsapp_session_connected:${userId}:${settings.sessionId}` },
+      );
+    }
     return live.status === "CONNECTED";
   } catch (error) {
     if (error instanceof WhatsAppError && (error.status === 401 || error.status === 403 || error.status === 404)) {

@@ -1,5 +1,6 @@
 import { auth } from "./server";
-import { getContextUserId, getSql } from "../db";
+import { getContextUserId, getSql, query } from "../db";
+import { linkVisitorToUser, readTrackingCookies, trackServerEvent } from "../analytics/server";
 
 export class UnauthorizedError extends Error {
   constructor() {
@@ -17,14 +18,19 @@ function ensuredUsers(): Set<string> {
   return globalForUsers.__afrileadEnsuredUsers;
 }
 
-/** Crée la ligne app_users au premier accès (les tables métier y font référence). */
+/** Crée la ligne app_users au premier accès (les tables métier y référencent). */
 async function ensureAppUser(id: string, email: string | null, name: string | null): Promise<void> {
   try {
-    await getSql().query(
+    const inserted = await query<{ id: string }>(
       `INSERT INTO app_users (id, email, name) VALUES ($1, $2, $3)
-       ON CONFLICT (id) DO NOTHING`,
+       ON CONFLICT (id) DO NOTHING
+       RETURNING id`,
       [id, email, name],
     );
+    if (inserted.length > 0) {
+      // Premier accès authentifié = compte créé (e-mail ou Google).
+      await trackServerEvent(id, "signup_completed", {}, { dedupeKey: `signup:${id}` });
+    }
   } catch (error) {
     // Ne bloque pas la requête si la ligne existe déjà ou en cas de conflit mineur.
     console.error("[auth] ensureAppUser", error);
@@ -47,6 +53,12 @@ export async function requireUserId(): Promise<string> {
   if (!ensuredUsers().has(user.id)) {
     await ensureAppUser(user.id, user.email ?? null, user.name ?? null);
     ensuredUsers().add(user.id);
+  }
+  try {
+    const { visitorId } = await readTrackingCookies();
+    if (visitorId) await linkVisitorToUser(visitorId, user.id);
+  } catch {
+    // La liaison analytics ne doit jamais bloquer l'authentification.
   }
   return user.id;
 }

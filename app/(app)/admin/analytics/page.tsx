@@ -1,0 +1,15 @@
+import { notFound } from "next/navigation";
+import { requireUserId } from "@/lib/auth/current-user";
+import { isAnalyticsAdminUser } from "@/lib/analytics/server";
+import AnalyticsDashboard from "@/components/admin/AnalyticsDashboard";
+
+export const metadata = {
+  title: "Analytics — Administration AfriLead",
+  description: "Visiteurs, parcours, conversion et activité de l'agent WhatsApp.",
+};
+
+export default async function AdminAnalyticsPage() {
+  const userId = await requireUserId();
+  if (!(await isAnalyticsAdminUser(userId))) notFound();
+  return <AnalyticsDashboard />;
+}

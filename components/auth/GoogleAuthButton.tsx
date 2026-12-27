@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { authClient } from '@/lib/auth/client';
+import { trackClientEvent } from '@/lib/analytics/client';
 
 /**
  * Bouton de connexion / inscription via Google (Neon Auth, Better Auth social).
@@ -22,6 +23,9 @@ export default function GoogleAuthButton({
     if (pending) return;
     setPending(true);
     setError('');
+    trackClientEvent('oauth_google_clicked', {
+      mode: label.toLowerCase().includes('inscrire') ? 'signup' : 'signin',
+    });
     try {
       const result = await authClient.signIn.social({
         provider: 'google',

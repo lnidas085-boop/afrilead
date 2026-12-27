@@ -4,6 +4,7 @@ import { requireUserId } from "@/lib/auth/current-user";
 import { consumeCounters, refundCounters } from "@/lib/billing-service";
 import { generateDemoDraft } from "@/lib/demo";
 import { getInstructions, getProfile, getProspect, saveDraft } from "@/lib/repo";
+import { trackServerEvent } from "@/lib/analytics/server";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -42,6 +43,7 @@ export async function POST(_request: Request, { params }: Context) {
       }
 
       const draft = await saveDraft(userId, id, content, generatedBy);
+      await trackServerEvent(userId, "draft_generated", { mode: generatedBy });
       return Response.json({ draft, mode: generatedBy, notice });
     } catch (error) {
       await refundCounters(userId, consumed.periodStart, { drafts: 1, aiCredits: 1 });

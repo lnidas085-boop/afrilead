@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/plus-jakarta-sans";
 import Nav from "@/components/Nav";
+import Tracker from "@/components/analytics/Tracker";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -28,6 +29,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           Aller au contenu
         </a>
         <Nav />
+        <Tracker />
         <main id="contenu" className="min-h-screen lg:pl-[276px] print:pl-0">
           <div className="mx-auto w-full max-w-[1560px] px-4 pb-12 pt-5 sm:px-6 sm:pt-7 lg:px-8 lg:pb-12 lg:pt-8 xl:px-10 xl:pt-10 2xl:px-12 print:max-w-none print:p-0">
             {children}
