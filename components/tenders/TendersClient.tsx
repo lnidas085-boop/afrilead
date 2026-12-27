@@ -21,18 +21,23 @@ import { Field } from "@/components/Field";
 import { Alert, Badge, EmptyState, PageHeader, SectionHeading, Skeleton, cx } from "@/components/ui";
 import TenderCard from "./TenderCard";
 import PdfPreparation from "./PdfPreparation";
+import CityCombobox from "./CityCombobox";
 import { errorMessage, Spinner } from "./shared";
 import { btnPrimary, btnSecondary, btnSmall, cardBase, inputBase } from "@/lib/ui";
 import type { TenderSearchResponse } from "@/lib/tenders/types";
+import {
+  TENDER_CITY_OPTIONS,
+  TENDER_DOMAIN_OPTIONS,
+  type TenderPays,
+} from "@/lib/tenders/options";
 
-type TenderPays = "France" | "Cameroun" | "Afrique" | "Réseaux sociaux";
 type TenderQuery = { domaine: string; ville: string; pays: TenderPays };
 
 const EXAMPLES: TenderQuery[] = [
   { domaine: "travaux", ville: "Lyon", pays: "France" },
   { domaine: "informatique", ville: "Douala", pays: "Cameroun" },
   { domaine: "eau", ville: "", pays: "Afrique" },
-  { domaine: "appel d'offres", ville: "Cameroun", pays: "Réseaux sociaux" },
+  { domaine: "fournitures", ville: "Cameroun", pays: "Réseaux sociaux" },
 ];
 
 function SearchResultsSkeleton() {
@@ -137,7 +142,7 @@ export default function TendersClient() {
   const [error, setError] = useState("");
   const [moreError, setMoreError] = useState("");
 
-  const domaineRef = useRef<HTMLInputElement | null>(null);
+  const domaineRef = useRef<HTMLSelectElement | null>(null);
   const requestRef = useRef(0);
 
   const runSearch = useCallback(async (domaineValue: string, villeValue: string, paysValue: TenderPays = pays) => {
@@ -148,7 +153,7 @@ export default function TendersClient() {
       requestRef.current += 1;
       setLoading(false);
       setValidationError(
-        "Indiquez un domaine d'au moins 2 caractères (ex. « travaux ») pour lancer la recherche.",
+        "Choisissez un domaine dans la liste (ex. « Travaux ») pour lancer la recherche.",
       );
       setResults(null);
       setError("");
@@ -301,7 +306,7 @@ export default function TendersClient() {
               icon={Search}
               id="tenders-search-title"
               title="Rechercher un avis"
-              description="Indiquez un domaine, puis éventuellement une ville pour cibler le secteur géographique de l'acheteur."
+              description="Choisissez un domaine dans la liste, puis éventuellement une ville (avec recherche) pour cibler le secteur géographique de l'acheteur."
             />
 
             <form onSubmit={handleSubmit} className="mt-5" noValidate>
@@ -311,30 +316,27 @@ export default function TendersClient() {
                     label="Domaine"
                     htmlFor="tender-domaine"
                     required
-                    hint="Mots-clés simples : « travaux », « nettoyage », « informatique »…"
+                    hint="Choisissez le secteur dans la liste."
                   >
-                    <div className="relative">
-                      <Search
-                        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-                        aria-hidden="true"
-                      />
-                      <input
-                        ref={domaineRef}
-                        id="tender-domaine"
-                        type="text"
-                        value={domaine}
-                        onChange={(event) => {
-                          setDomaine(event.target.value);
-                          if (validationError) setValidationError("");
-                        }}
-                        placeholder="Ex. travaux, nettoyage, informatique, restauration"
-                        maxLength={120}
-                        autoComplete="off"
-                        aria-invalid={validationError ? true : undefined}
-                        aria-describedby={validationError ? "tender-domaine-error" : undefined}
-                        className={cx(inputBase, "pl-9")}
-                      />
-                    </div>
+                    <select
+                      ref={domaineRef}
+                      id="tender-domaine"
+                      value={domaine}
+                      onChange={(event) => {
+                        setDomaine(event.target.value);
+                        if (validationError) setValidationError("");
+                      }}
+                      aria-invalid={validationError ? true : undefined}
+                      aria-describedby={validationError ? "tender-domaine-error" : undefined}
+                      className={inputBase}
+                    >
+                      <option value="">Choisir un domaine…</option>
+                      {TENDER_DOMAIN_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
                   </Field>
 
                   <Field
@@ -345,7 +347,11 @@ export default function TendersClient() {
                     <select
                       id="tender-pays"
                       value={pays}
-                      onChange={(event) => setPays(event.target.value as TenderPays)}
+                      onChange={(event) => {
+                        const next = event.target.value as TenderPays;
+                        setPays(next);
+                        if (ville && !TENDER_CITY_OPTIONS[next].includes(ville)) setVille("");
+                      }}
                       className={inputBase}
                     >
                       <option value="France">France — BOAMP</option>
@@ -358,24 +364,23 @@ export default function TendersClient() {
                   <Field
                     label="Ville"
                     htmlFor="tender-ville"
-                    hint="Facultatif — laissez vide pour couvrir toute la zone."
+                    hint="Tapez pour filtrer la liste — facultatif (vide = toute la zone)."
                   >
-                    <div className="relative">
-                      <MapPin
-                        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-                        aria-hidden="true"
-                      />
-                      <input
-                        id="tender-ville"
-                        type="text"
-                        value={ville}
-                        onChange={(event) => setVille(event.target.value)}
-                        placeholder={pays === "France" ? "Ex. Lyon" : pays === "Cameroun" ? "Ex. Douala" : pays === "Réseaux sociaux" ? "Ex. Cameroun, Douala" : "Ex. ville ou pays"}
-                        maxLength={120}
-                        autoComplete="off"
-                        className={cx(inputBase, "pl-9")}
-                      />
-                    </div>
+                    <CityCombobox
+                      id="tender-ville"
+                      value={ville}
+                      onChange={setVille}
+                      options={TENDER_CITY_OPTIONS[pays]}
+                      placeholder={
+                        pays === "France"
+                          ? "Rechercher une ville…"
+                          : pays === "Cameroun"
+                            ? "Rechercher une ville du Cameroun…"
+                            : pays === "Afrique"
+                              ? "Rechercher une ville ou un pays…"
+                              : "Rechercher une ville ou un pays…"
+                      }
+                    />
                   </Field>
                 </div>
 
@@ -611,7 +616,6 @@ export default function TendersClient() {
                     }}
                     onEditDomain={() => {
                       domaineRef.current?.focus();
-                      domaineRef.current?.select();
                     }}
                   />
                 ) : (
