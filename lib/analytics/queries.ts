@@ -107,7 +107,10 @@ async function loadKpis(start: Date, end: Date): Promise<{
        (SELECT COALESCE(AVG(duration_seconds), 0)::int FROM s) AS avg_duration,
        (SELECT count(*)::int FROM app_users
          WHERE created_at >= $1 AND created_at < $2
-           AND lower(COALESCE(email, '')) <> $3) AS signups,
+           AND lower(COALESCE(email, '')) <> $3
+            AND id <> '__system__'
+            AND lower(COALESCE(email, '')) NOT LIKE '%@example.com'
+            AND lower(COALESCE(email, '')) NOT LIKE 'test-%') AS signups,
        (SELECT count(*)::int FROM analytics_events e
          WHERE e.name = 'payment_succeeded' AND e.occurred_at >= $1 AND e.occurred_at < $2
            AND lower(COALESCE((SELECT email FROM app_users u WHERE u.id = e.user_id), '')) <> $3
@@ -170,7 +173,10 @@ async function loadFunnel(start: Date, end: Date): Promise<FunnelStep[]> {
          WHERE s.started_at >= $1 AND s.started_at < $2 AND NOT v.is_internal) AS visitors,
        (SELECT count(*)::int FROM app_users
          WHERE created_at >= $1 AND created_at < $2
-           AND lower(COALESCE(email, '')) <> $3) AS signups,
+           AND lower(COALESCE(email, '')) <> $3
+           AND id <> '__system__'
+           AND lower(COALESCE(email, '')) NOT LIKE '%@example.com'
+           AND lower(COALESCE(email, '')) NOT LIKE 'test-%') AS signups,
        (SELECT count(DISTINCT user_id)::int FROM ev WHERE name = 'onboarding_completed') AS onboarding,
        (SELECT count(DISTINCT user_id)::int FROM ev
          WHERE name IN ('prospect_created', 'prospects_imported', 'research_started', 'draft_generated', 'enrichment_completed')) AS activated,
