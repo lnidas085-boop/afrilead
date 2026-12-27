@@ -26,7 +26,8 @@ export function parseAnalyticsRange(value: unknown): {
     "30d": "30 derniers jours",
     "90d": "90 derniers jours",
   };
-  const end = new Date();
+  // Marge d'une minute : les événements écrits pendant la requête restent inclus.
+  const end = new Date(Date.now() + 60_000);
   const start = new Date(end.getTime() - durations[key]);
   const prevEnd = start;
   const prevStart = new Date(start.getTime() - durations[key]);
