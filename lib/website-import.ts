@@ -33,7 +33,7 @@ const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 const SAME_URL_COOLDOWN_MS = 3 * 60 * 1000;
 
 const USER_AGENT =
-  "Mozilla/5.0 (compatible; AfriLeadBot/1.0; +https://afrilead.netlify.app) AppleWebKit/537.36";
+  "Mozilla/5.0 (compatible; AfriLeadBot/1.0; +https://afrilead.vercel.app) AppleWebKit/537.36";
 
 /* ------------------------------- Rate limiting ------------------------------ */
 

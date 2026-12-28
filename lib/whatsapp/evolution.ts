@@ -31,7 +31,7 @@ export function isEvolutionConfigured(): boolean {
 }
 
 function appUrl(): string {
-  return ((process.env.APP_URL ?? "").trim() || "https://afrilead.netlify.app").replace(/\/+$/, "");
+  return ((process.env.APP_URL ?? "").trim() || "https://afrilead.vercel.app").replace(/\/+$/, "");
 }
 
 export function getEvolutionWebhookUrl(): string | null {

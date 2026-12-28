@@ -139,7 +139,7 @@ function profileBlock(profile: Profile): string {
 
 /** Lien officiel cliquable de l'application (profil, sinon APP_URL, sinon lien public). */
 function officialAppLink(profile: Profile): string {
-  const raw = (profile.website || process.env.APP_URL || "https://afrilead.netlify.app").trim();
+  const raw = (profile.website || process.env.APP_URL || "https://afrilead.vercel.app").trim();
   const noTrailing = raw.replace(/\/+$/, "");
   return /^https?:\/\//i.test(noTrailing) ? noTrailing : `https://${noTrailing}`;
 }
