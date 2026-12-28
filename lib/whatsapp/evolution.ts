@@ -60,17 +60,36 @@ function cleanDetail(value: string): string {
   return value.replace(/\s+/g, " ").trim().slice(0, 200);
 }
 
+function describeErrorValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value === null || value === undefined) return "";
+  if (typeof value === "object") {
+    const rec = value as Record<string, unknown>;
+    if (rec.exists === false) return "numéro non inscrit sur WhatsApp";
+    const nested = rec.message ?? rec.error ?? rec.text;
+    if (typeof nested === "string") return nested;
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return "";
+    }
+  }
+  return String(value);
+}
+
 function errorDetail(raw: string): string {
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const response = asRecord(parsed.response);
     const responseMessage = response?.message;
-    if (Array.isArray(responseMessage) && responseMessage.length > 0) {
-      return cleanDetail(responseMessage.map((item) => String(item)).join(" ; "));
-    }
-    if (typeof responseMessage === "string") return cleanDetail(responseMessage);
-    if (typeof parsed.message === "string") return cleanDetail(parsed.message);
-    if (Array.isArray(parsed.message)) return cleanDetail(parsed.message.map((item) => String(item)).join(" ; "));
+    const parts = (value: unknown): string => {
+      if (Array.isArray(value)) return value.map((item) => describeErrorValue(item)).filter(Boolean).join(" ; ");
+      return describeErrorValue(value);
+    };
+    const fromResponse = parts(responseMessage);
+    if (fromResponse) return cleanDetail(fromResponse);
+    const fromMessage = parts(parsed.message);
+    if (fromMessage) return cleanDetail(fromMessage);
     if (typeof parsed.error === "string") return cleanDetail(parsed.error);
   } catch {
     return cleanDetail(raw);
