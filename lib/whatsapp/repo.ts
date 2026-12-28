@@ -566,7 +566,7 @@ export async function updateConversation(
   const values: Array<string | number | boolean | null> = [];
   const add = (column: string, value: string | number | boolean | null) => {
     values.push(value);
-    sets.push(`${column} = $${values.length + 3}`);
+    sets.push(`${column} = $${values.length + 2}`);
   };
   if (patch.remoteJid !== undefined) add("remote_jid", patch.remoteJid);
   if (patch.name !== undefined) add("name", patch.name);
