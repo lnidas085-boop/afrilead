@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
-import { ArrowRight, Clock, Sparkles, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { ArrowRight, Clock, ShieldCheck, Sparkles, TriangleAlert } from "lucide-react";
 import { cx } from "@/components/ui";
 
 type Summary = {
@@ -17,33 +17,80 @@ type Summary = {
   };
   limits: { aiCredits: number };
   usage: { aiCredits: number };
+  unlimited?: boolean;
 };
 
 export default function PlanBanner() {
   const pathname = usePathname();
   const [summary, setSummary] = useState<Summary | null>(null);
+  const hidden =
+    pathname === "/abonnement" ||
+    pathname.startsWith("/auth") ||
+    pathname.startsWith("/onboarding");
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch("/api/billing", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.billing) setSummary(data.billing as Summary);
+    } catch {
+      // Le bandeau est informatif : on ignore les erreurs réseau ponctuelles.
+    }
+  }, []);
 
   useEffect(() => {
-    if (pathname === "/abonnement") return;
-    let cancelled = false;
-    fetch("/api/billing", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.billing) setSummary(data.billing as Summary);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
+    if (hidden) return;
+    void load();
+    // Rafraîchit le décompte (changement de jour, expiration) sans recharger la page.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
     };
-  }, [pathname]);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [hidden, load, pathname]);
 
-  if (!summary || pathname === "/abonnement" || pathname.startsWith("/auth") || pathname.startsWith("/onboarding")) {
+  if (!summary || hidden) {
     return null;
   }
 
   const s = summary.subscription;
-  const expired = !s.active;
-  const trial = s.active && s.isTrial;
+  const unlimited = Boolean(summary.unlimited);
+  const expired = !unlimited && !s.active;
+  const trial = !unlimited && s.active && s.isTrial;
+
+  if (unlimited) {
+    return (
+      <div className="no-print mb-5">
+        <div className="flex flex-col gap-2 rounded-2xl bg-emerald-50 px-4 py-3 text-xs text-emerald-900 ring-1 ring-inset ring-emerald-200 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2 sm:items-center">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 sm:mt-0" aria-hidden="true" />
+            <span className="font-semibold">Accès administrateur — illimité (aucun décompte d&apos;essai)</span>
+          </div>
+          <Link
+            href="/abonnement"
+            className="inline-flex shrink-0 items-center gap-1 self-start font-semibold text-emerald-800 underline-offset-4 hover:underline sm:self-auto"
+          >
+            Voir mon abonnement
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const trialLabel =
+    s.daysLeft <= 1
+      ? `Essai ${s.planName} — dernier jour`
+      : `Essai ${s.planName} — ${s.daysLeft} jours restants`;
 
   return (
     <div className="no-print mb-5">
@@ -69,7 +116,7 @@ export default function PlanBanner() {
             {expired
               ? `Votre ${s.isTrial ? "essai" : "abonnement"} ${s.planName} est expiré : les actions sont bloquées.`
               : trial
-                ? `Essai ${s.planName} — ${s.daysLeft} jour${s.daysLeft > 1 ? "s" : ""} restant${s.daysLeft > 1 ? "s" : ""}`
+                ? trialLabel
                 : `Offre ${s.planName} active`}
           </span>
           {!expired ? (
