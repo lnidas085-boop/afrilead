@@ -868,14 +868,14 @@ async function processOwnerAlertJob(
     await updateAlertStatus(userId, alert.id, {
       status: "skipped",
       error: !ownerPhone
-        ? "Numéro WhatsApp du responsable non configuré — alerte disponible dans l'application et par e-mail."
-        : "Aucune session WhatsApp active — alerte disponible dans l'application et par e-mail.",
+        ? "Numéro WhatsApp du responsable non configuré — alerte disponible dans l'application."
+        : "Aucune session WhatsApp active — alerte disponible dans l'application.",
     });
   } else if (sameAsAgent) {
     await updateAlertStatus(userId, alert.id, {
       status: "skipped",
       error:
-        "Numéro du responsable identique à celui de l'agent WhatsApp — envoi WhatsApp désactivé pour éviter les boucles. Alerte disponible dans l'application et par e-mail.",
+        "Numéro du responsable identique à celui de l'agent WhatsApp — envoi WhatsApp désactivé pour éviter les boucles. Alerte disponible dans l'application.",
     });
   } else {
     try {

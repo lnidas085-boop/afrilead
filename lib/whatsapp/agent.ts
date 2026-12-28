@@ -137,6 +137,35 @@ function profileBlock(profile: Profile): string {
   return JSON.stringify(facts, null, 2);
 }
 
+/** Lien officiel cliquable de l'application (profil, sinon APP_URL, sinon lien public). */
+function officialAppLink(profile: Profile): string {
+  const raw = (profile.website || process.env.APP_URL || "https://afrilead.netlify.app").trim();
+  const noTrailing = raw.replace(/\/+$/, "");
+  return /^https?:\/\//i.test(noTrailing) ? noTrailing : `https://${noTrailing}`;
+}
+
+const APP_LINK_KEYWORDS =
+  /afrilead|essai|gratuit|tester|application|appli|d[ée]mo|d[ée]monstration|inscri|compte|lien/i;
+
+/**
+ * Garantit que le lien cliquable de l'application figure dans les messages qui
+ * présentent l'outil (premier message, essai gratuit, démo, inscription).
+ */
+function withOfficialAppLink(
+  reply: string | null,
+  url: string,
+  kind: AgentJobKind,
+): string | null {
+  if (!reply) return reply;
+  if (reply.toLowerCase().includes(url.toLowerCase())) return reply;
+  if (kind !== "initial" && !APP_LINK_KEYWORDS.test(reply)) return reply;
+  const trimmed = reply.trim();
+  const suffix = `\n\n${url}`;
+  const maxBase = Math.max(200, 1800 - suffix.length);
+  const base = trimmed.length > maxBase ? trimmed.slice(0, maxBase).trimEnd() : trimmed;
+  return `${base}${suffix}`;
+}
+
 function transcriptBlock(messages: WhatsAppMessage[]): string {
   const recent = messages.slice(-30);
   if (recent.length === 0) return "(aucun message échangé pour le moment)";
@@ -202,6 +231,10 @@ Critères de température :
 - "warm" : intérêt réel, questions précises sur l'offre, demande d'informations complémentaires.
 - "cold" : réponse neutre, simple politesse, pas encore d'intérêt marqué.
 
+LIEN OFFICIEL DE L'APPLICATION (cliquable) : ${officialAppLink(profile)}
+- Lorsque tu présentes AfriLead, l'essai gratuit ou une démonstration, tu dois TOUJOURS inclure ce lien complet et exact (avec https://), pour qu'il soit cliquable dans WhatsApp.
+- N'utilise, ne modifie et n'invente aucun autre lien.
+
 PROFIL_ENTREPRISE (seule source de vérité sur l'entreprise) :
 ${profileBlock(profile)}
 
@@ -220,7 +253,7 @@ ${settings.appointmentsEnabled ? slotsBlock(context.slots) : "(non applicable : 
 function buildUserPrompt(context: AgentContext): string {
   const intro =
     context.kind === "initial"
-      ? `Tâche : rédige le PREMIER message WhatsApp pour engager la conversation avec ce prospect, en te présentant brièvement et en présentant l'offre pertinente. Reste concis (2 à 4 phrases). N'invente aucune information.`
+      ? `Tâche : rédige le PREMIER message WhatsApp pour engager la conversation avec ce prospect, en te présentant brièvement et en présentant l'offre pertinente. Reste concis (2 à 4 phrases). N'invente aucune information. Termine par le lien officiel complet de l'application (avec https://) pour qu'il soit cliquable.`
       : context.kind === "followup"
         ? `Tâche : le prospect n'a pas répondu. Rédige une RELANCE douce et utile (2 à 3 phrases maximum), sans culpabiliser ni répéter mot pour mot le message précédent. N'invente rien.`
         : `Tâche : rédige la PROCHAINE réponse WhatsApp au dernier message du prospect, en tenant compte du fil complet et des informations connues.`;
@@ -279,7 +312,10 @@ export async function generateAgentDecision(
   if (!decision) {
     throw new AgentAiError("La réponse de l'IA est incomplète ou mal structurée.");
   }
-  return decision;
+  return {
+    ...decision,
+    reply: withOfficialAppLink(decision.reply, officialAppLink(profile), context.kind),
+  };
 }
 
 /** Nettoie un message avant envoi (longueur, espaces, pas de balises de code). */

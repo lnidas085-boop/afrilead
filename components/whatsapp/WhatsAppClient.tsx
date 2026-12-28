@@ -444,13 +444,11 @@ export default function WhatsAppClient() {
                   </span>
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  Leads chauds et rendez-vous confirmés : alerte toujours visible ici, complétée par e-mail
+                  Leads chauds et rendez-vous confirmés : alerte toujours visible ici
                   {status.alerts.emailConfigured
-                    ? ` (${status.alerts.accountEmail || "adresse du compte"})`
-                    : " (service e-mail non configuré)"}
-                  {status.settings.ownerPhone
-                    ? ` et WhatsApp (+${status.settings.ownerPhone}).`
-                    : " ; WhatsApp désactivé (aucun numéro de responsable)."}
+                    ? `, envoyée aussi par e-mail à ${status.alerts.accountEmail || "l'adresse du compte"}`
+                    : ""}
+                  {status.settings.ownerPhone ? ` et par WhatsApp (+${status.settings.ownerPhone}).` : "."}
                 </p>
               </div>
               {openAlerts.slice(0, 5).map((alert) => (

@@ -684,12 +684,14 @@ export default function SettingsPanel({
                   <span className="font-medium text-emerald-700">Alerte in-app :</span> toujours active dans
                   l&apos;onglet Conversations et en bannière.
                 </li>
-                <li>
-                  <span className="font-medium text-slate-700">E-mail :</span>{" "}
-                  {status.alerts.emailConfigured
-                    ? `envoyé à ${status.alerts.accountEmail || "l'adresse du compte"}`
-                    : "service non configuré (RESEND_API_KEY manquant)"}
-                </li>
+                {status.alerts.emailConfigured ? (
+                  <li>
+                    <span className="font-medium text-slate-700">E-mail :</span>{" "}
+                    {status.alerts.accountEmail
+                      ? `envoyé à ${status.alerts.accountEmail}`
+                      : "envoyé à l'adresse du compte"}
+                  </li>
+                ) : null}
                 <li>
                   <span className="font-medium text-slate-700">WhatsApp :</span>{" "}
                   {status.settings.ownerPhone

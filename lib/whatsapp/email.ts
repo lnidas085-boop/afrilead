@@ -36,7 +36,7 @@ export async function sendAlertEmail(input: {
   if (!apiKey) {
     return {
       status: "skipped",
-      error: "Service e-mail non configuré (RESEND_API_KEY manquant) — alerte disponible dans l'application.",
+      error: "Alerte e-mail non activée pour ce compte — alerte disponible dans l'application.",
     };
   }
   if (!input.to.trim()) {
@@ -72,7 +72,8 @@ export async function sendAlertEmail(input: {
     } catch {
       // Corps non JSON : on conserve le code HTTP.
     }
-    return { status: "failed", error: `Resend a refusé l'e-mail (${detail}).` };
+    console.error("[whatsapp] envoi e-mail d'alerte refusé :", detail);
+    return { status: "failed", error: "L'e-mail d'alerte n'a pas pu être envoyé." };
   }
   return { status: "sent" };
 }
