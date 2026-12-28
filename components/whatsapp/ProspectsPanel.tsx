@@ -22,7 +22,7 @@ import type {
   WhatsAppProspectCandidate,
   WhatsAppStatusResponse,
 } from "@/lib/types";
-import { waFetch } from "./shared";
+import { formatFullDateTime, waFetch } from "./shared";
 
 function displayPhone(candidate: WhatsAppProspectCandidate): string {
   if (candidate.phoneNormalized) return "+" + candidate.phoneNormalized;
@@ -212,9 +212,26 @@ export default function ProspectsPanel({
                 <p>
                   L&apos;agent prépare le premier message pour :{" "}
                   {result.launched.map((item) => item.name).join(", ")}. La conversation apparaîtra dans
-                  l&apos;onglet Conversations (les heures calmes ou le plafond quotidien peuvent retarder
-                  l&apos;envoi).
+                  l&apos;onglet Conversations.
                 </p>
+                {result.schedule.firstSendAt ? (
+                  <div className="mt-2 rounded-xl bg-white/70 px-3 py-2 text-xs leading-relaxed text-emerald-950 ring-1 ring-emerald-200">
+                    {result.schedule.quietHoursActive && result.schedule.quietEndsAt ? (
+                      <p>
+                        <strong>Heures calmes en cours</strong> jusqu&apos;à{" "}
+                        {formatFullDateTime(result.schedule.quietEndsAt, status.settings.timezone)} : aucun message
+                        ne partira avant cette heure.
+                      </p>
+                    ) : null}
+                    <p>
+                      Premier envoi estimé :{" "}
+                      <strong>{formatFullDateTime(result.schedule.firstSendAt, status.settings.timezone)}</strong>.
+                      Ensuite, un message toutes les {result.schedule.minGapMinutes} à{" "}
+                      {result.schedule.maxGapMinutes} minutes environ (plafond quotidien et disponibilités
+                      compris).
+                    </p>
+                  </div>
+                ) : null}
               </Alert>
             ) : (
               <Alert tone="warning" title="Aucune conversation lancée">

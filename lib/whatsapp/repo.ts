@@ -591,11 +591,17 @@ export async function updateConversation(
 type RawConversationSummaryRow = RawConversationRow & {
   last_message: string | null;
   last_message_at: Date | string | null;
+  scheduled_at: Date | string | null;
+  scheduled_kind: string | null;
   has_appointment: boolean;
 };
 
 function mapSummary(row: RawConversationSummaryRow): WhatsAppConversationSummary {
   const status = asStatus(row.status);
+  const kind =
+    row.scheduled_kind === "initial" || row.scheduled_kind === "reply" || row.scheduled_kind === "followup"
+      ? row.scheduled_kind
+      : null;
   return {
     id: Number(row.id),
     prospectId: row.prospect_id === null ? null : Number(row.prospect_id),
@@ -611,6 +617,8 @@ function mapSummary(row: RawConversationSummaryRow): WhatsAppConversationSummary
     lastOutboundAt: toIsoOrNull(row.last_outbound_at),
     lastMessage: row.last_message,
     lastMessageAt: toIsoOrNull(row.last_message_at),
+    scheduledAt: toIsoOrNull(row.scheduled_at),
+    scheduledKind: kind,
     hasAppointment: Boolean(row.has_appointment),
     needsAttention: status === "needs_human",
     createdAt: toIso(row.created_at),
@@ -622,6 +630,16 @@ const SUMMARY_SELECT = `
   SELECT c.*,
     (SELECT m.content FROM whatsapp_messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message,
     (SELECT m.created_at FROM whatsapp_messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message_at,
+    (SELECT j.due_at FROM whatsapp_jobs j
+       WHERE j.user_id = c.user_id AND j.conversation_id = c.id
+         AND j.status IN ('pending', 'running')
+         AND j.type IN ('initial', 'reply', 'followup')
+       ORDER BY j.due_at ASC, j.id ASC LIMIT 1) AS scheduled_at,
+    (SELECT j.type FROM whatsapp_jobs j
+       WHERE j.user_id = c.user_id AND j.conversation_id = c.id
+         AND j.status IN ('pending', 'running')
+         AND j.type IN ('initial', 'reply', 'followup')
+       ORDER BY j.due_at ASC, j.id ASC LIMIT 1) AS scheduled_kind,
     EXISTS(SELECT 1 FROM whatsapp_appointments a WHERE a.conversation_id = c.id AND a.status = 'confirmed') AS has_appointment
   FROM whatsapp_conversations c
 `;

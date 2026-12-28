@@ -15,6 +15,7 @@ import {
   type WhatsAppConversationListResponse,
   type WhatsAppConversationStatus,
   type WhatsAppLaunchResponse,
+  type WhatsAppLaunchSchedule,
   type WhatsAppPairingCodeResponse,
   type WhatsAppProspectCandidate,
   type WhatsAppProvider,
@@ -56,6 +57,7 @@ import {
   cancelPendingJobs,
   clearWhatsAppSession,
   countConversationsCreated,
+  countOutboundByKind,
   createConversation,
   enqueueJob,
   getConversationRow,
@@ -65,6 +67,7 @@ import {
   getWhatsAppSettings,
   getWhatsAppSettingsContext,
   hasPendingJob,
+  lastOutboundAtByKinds,
   listAlerts,
   listAlertsByConversation,
   listAppointmentsByConversation,
@@ -83,7 +86,7 @@ import {
   updateWhatsAppSessionState,
   type ConversationRow,
 } from "./repo";
-import { localDayRange, timezoneIsValid } from "./time";
+import { isQuietHour, localDayRange, nextAllowedProactiveTime, timezoneIsValid } from "./time";
 
 /**
  * Plafond plateforme non dépassable de nouveaux prospects contactés par jour
@@ -1053,13 +1056,53 @@ export async function launchWhatsAppConversations(
     remaining -= 1;
     launched.push({ prospectId: prospect.id, conversationId: Number(conversation.id), name: prospect.name });
   }
+  const schedule: WhatsAppLaunchSchedule = {
+    firstSendAt: null,
+    quietHoursActive: false,
+    quietEndsAt: null,
+    minGapMinutes: 2,
+    maxGapMinutes: 4,
+  };
+  if (launched.length > 0) {
+    const tz = settings.timezone;
+    const quietActive = isQuietHour(now, tz, settings.quietStartHour, settings.quietEndHour);
+    let candidate = quietActive
+      ? nextAllowedProactiveTime(now, tz, settings.quietStartHour, settings.quietEndHour)
+      : new Date(now);
+    const quietEndsAt = quietActive ? candidate.toISOString() : null;
+    // Plafond quotidien de messages proactifs : report au lendemain si atteint.
+    const sentToday = await countOutboundByKind(
+      userId,
+      start.toISOString(),
+      end.toISOString(),
+      ["initial", "followup"],
+    );
+    const effectiveMessageLimit = Math.min(settings.dailyMessageLimit, PLATFORM_DAILY_NEW_LIMIT);
+    if (sentToday >= effectiveMessageLimit) {
+      const tomorrow = new Date(end.getTime() + 1000);
+      candidate = nextAllowedProactiveTime(tomorrow, tz, settings.quietStartHour, settings.quietEndHour);
+    }
+    // Cadence anti-rafale : même calcul que le worker pour le premier message lancé.
+    const lastProactive = await lastOutboundAtByKinds(userId, ["initial", "followup"]);
+    const lastMs = lastProactive ? Date.parse(lastProactive) : NaN;
+    if (Number.isFinite(lastMs)) {
+      const conversationId = launched[0].conversationId;
+      const span = 4 * 60_000 - 2 * 60_000 + 1;
+      const jitter = (Math.abs(Math.trunc(conversationId)) * 9301 + 49297) % span;
+      const nextAllowed = lastMs + 2 * 60_000 + jitter;
+      if (nextAllowed > candidate.getTime()) candidate = new Date(nextAllowed);
+    }
+    schedule.firstSendAt = candidate.toISOString();
+    schedule.quietHoursActive = quietActive;
+    schedule.quietEndsAt = quietEndsAt;
+  }
   if (launched.length > 0) {
     await trackServerEvent(userId, "whatsapp_campaign_launched", {
       launched: launched.length,
       skipped: skipped.length,
     });
   }
-  return { launched, skipped };
+  return { launched, skipped, schedule };
 }
 
 /* ------------------------------- Conversations ----------------------------- */

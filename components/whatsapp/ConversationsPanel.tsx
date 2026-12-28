@@ -53,6 +53,12 @@ import {
 
 type FilterKey = "all" | "attention" | "active" | "hot" | "closed";
 
+const SCHEDULED_KIND_LABELS: Record<"initial" | "reply" | "followup", string> = {
+  initial: "Premier message",
+  reply: "Réponse",
+  followup: "Relance",
+};
+
 const FILTER_LABELS: Record<FilterKey, string> = {
   all: "Toutes",
   attention: "Intervention requise",
@@ -476,6 +482,13 @@ export default function ConversationsPanel({
                         <span className="mt-1 block truncate text-[11.5px] leading-relaxed text-slate-500">
                           {item.lastMessage ?? "Aucun message échangé pour le moment"}
                         </span>
+                        {item.scheduledAt && item.status === "active" ? (
+                          <span className="mt-1 inline-flex items-center gap-1 text-[10.5px] font-semibold text-brand-700">
+                            <Clock className="h-3 w-3" aria-hidden="true" />
+                            {SCHEDULED_KIND_LABELS[item.scheduledKind ?? "initial"]} prévu{" "}
+                            {formatDateTime(item.scheduledAt)}
+                          </span>
+                        ) : null}
                         {hot && item.status !== "closed" && item.status !== "opted_out" ? (
                           <span className="mt-1 inline-flex items-center gap-1 text-[10.5px] font-semibold text-rose-600">
                             <Sparkles className="h-3 w-3" aria-hidden="true" />
@@ -616,6 +629,20 @@ export default function ConversationsPanel({
                   <Alert tone="danger" className="mt-3">
                     {actionError}
                   </Alert>
+                ) : null}
+
+                {conversation.scheduledAt && conversation.status === "active" ? (
+                  <div className="mt-3 flex items-start gap-2 rounded-xl bg-brand-50/70 px-3 py-2 text-xs leading-relaxed text-brand-900 ring-1 ring-brand-100">
+                    <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-600" aria-hidden="true" />
+                    <p>
+                      {SCHEDULED_KIND_LABELS[conversation.scheduledKind ?? "initial"]} prévu le{" "}
+                      <strong>
+                        {formatFullDateTime(conversation.scheduledAt, settings.timezone)}
+                      </strong>
+                      . Les heures calmes, la cadence anti-rafale et le plafond quotidien peuvent décaler
+                      légèrement cet horaire.
+                    </p>
+                  </div>
                 ) : null}
 
                 {conversation.statusReason ? (

@@ -537,6 +537,9 @@ export type WhatsAppConversationSummary = {
   lastOutboundAt: string | null;
   lastMessage: string | null;
   lastMessageAt: string | null;
+  /** Date d'envoi prévue de la prochaine tâche automatique (message initial, réponse ou relance). */
+  scheduledAt: string | null;
+  scheduledKind: "initial" | "reply" | "followup" | null;
   hasAppointment: boolean;
   needsAttention: boolean;
   createdAt: string;
@@ -596,7 +599,19 @@ export type WhatsAppConversationListResponse = {
   alerts: WhatsAppAlert[];
 };
 
+export type WhatsAppLaunchSchedule = {
+  /** Heure estimée du premier envoi (heures calmes, plafond quotidien et cadence compris). */
+  firstSendAt: string | null;
+  /** Des heures calmes sont en cours : aucun message proactif ne part avant quietEndsAt. */
+  quietHoursActive: boolean;
+  quietEndsAt: string | null;
+  /** Espacement minimal / maximal entre deux messages proactifs (minutes). */
+  minGapMinutes: number;
+  maxGapMinutes: number;
+};
+
 export type WhatsAppLaunchResponse = {
   launched: Array<{ prospectId: number; conversationId: number; name: string }>;
   skipped: Array<{ prospectId: number; name: string; reason: string }>;
+  schedule: WhatsAppLaunchSchedule;
 };
