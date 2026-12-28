@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -8,16 +8,18 @@ import {
   Check,
   CircleCheck,
   Gauge,
+  Globe,
   PenLine,
   Save,
   ShieldCheck,
+  Sparkles,
   Target,
 } from "lucide-react";
 import { Field } from "./Field";
 import { formatDateTime } from "@/lib/format";
 import { btnPrimary, btnSecondary, cardBase, inputBase, textareaBase } from "@/lib/ui";
 import { Alert, Badge, PageHeader, SectionHeading, Skeleton, Spinner, cx } from "@/components/ui";
-import type { Profile } from "@/lib/types";
+import type { Profile, WebsiteImportFields, WebsiteImportResponse } from "@/lib/types";
 
 type FormState = {
   companyName: string;
@@ -83,6 +85,36 @@ const KEY_FIELD_LABELS: Record<(typeof KEY_FIELDS)[number], string> = {
   signature: "Signature",
 };
 
+const IMPORT_FIELD_KEYS = [
+  "companyName",
+  "activity",
+  "offer",
+  "valueProps",
+  "zone",
+  "email",
+  "phone",
+] as const satisfies ReadonlyArray<keyof FormState>;
+
+type ImportFieldKey = (typeof IMPORT_FIELD_KEYS)[number];
+
+const IMPORT_FIELD_LABELS: Record<ImportFieldKey, string> = {
+  companyName: "nom de l'entreprise",
+  activity: "secteur d'activité",
+  offer: "offre / services",
+  valueProps: "arguments clés",
+  zone: "zone géographique",
+  email: "email de contact",
+  phone: "téléphone",
+};
+
+type ImportOutcome = {
+  fields: WebsiteImportFields;
+  mode: "ia" | "local";
+  notice: string | null;
+  filledCount: number;
+  conflictKeys: ImportFieldKey[];
+};
+
 const STATUS_DOT = {
   amber: "bg-amber-500",
   emerald: "bg-emerald-500",
@@ -138,6 +170,11 @@ export default function ProfileForm() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [justSaved, setJustSaved] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
+  const [importOutcome, setImportOutcome] = useState<ImportOutcome | null>(null);
+  const formRef = useRef(form);
+  formRef.current = form;
 
   useEffect(() => {
     let cancelled = false;
@@ -174,6 +211,83 @@ export default function ProfileForm() {
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
     setJustSaved(false);
+  }
+
+  function applyImportedFields(replaceExisting: boolean) {
+    if (!importOutcome) return;
+    const imported = importOutcome.fields;
+    const current = formRef.current;
+    const next: FormState = { ...current };
+    const importedWebsite = imported.website.trim();
+    if (importedWebsite) next.website = importedWebsite;
+    for (const key of IMPORT_FIELD_KEYS) {
+      const value = (imported[key] ?? "").trim();
+      if (!value) continue;
+      if (replaceExisting || !current[key].trim()) next[key] = value;
+    }
+    setForm(next);
+    setJustSaved(false);
+    setImportError("");
+    if (replaceExisting) {
+      setImportOutcome({ ...importOutcome, conflictKeys: [] });
+    }
+  }
+
+  async function handleImportFromWebsite() {
+    const url = formRef.current.website.trim();
+    if (!url) {
+      setImportError("Renseignez d'abord l'adresse du site web.");
+      setImportOutcome(null);
+      return;
+    }
+    setImporting(true);
+    setImportError("");
+    setImportOutcome(null);
+    setError("");
+    try {
+      const res = await fetch("/api/profile/import-website", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      const data = (await res.json().catch(() => null)) as
+        | (WebsiteImportResponse & { error?: string })
+        | null;
+      if (!res.ok || !data?.fields) {
+        throw new Error(data?.error || "L'analyse du site a échoué.");
+      }
+
+      const imported = data.fields;
+      const current = formRef.current;
+      const next: FormState = { ...current };
+      const importedWebsite = imported.website.trim();
+      if (importedWebsite) next.website = importedWebsite;
+      let filledCount = 0;
+      const conflictKeys: ImportFieldKey[] = [];
+      for (const key of IMPORT_FIELD_KEYS) {
+        const value = (imported[key] ?? "").trim();
+        if (!value) continue;
+        if (!current[key].trim()) {
+          next[key] = value;
+          filledCount += 1;
+        } else if (current[key].trim() !== value) {
+          conflictKeys.push(key);
+        }
+      }
+      setForm(next);
+      setJustSaved(false);
+      setImportOutcome({
+        fields: imported,
+        mode: data.mode,
+        notice: data.notice ?? null,
+        filledCount,
+        conflictKeys,
+      });
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : "L'analyse du site a échoué.");
+    } finally {
+      setImporting(false);
+    }
   }
 
   async function handleSubmit(event: FormEvent) {
@@ -272,6 +386,51 @@ export default function ProfileForm() {
             </Alert>
           ) : null}
 
+          {importError ? (
+            <Alert tone="danger" title="Analyse du site impossible">
+              {importError}
+            </Alert>
+          ) : null}
+
+          {importOutcome ? (
+            <Alert
+              tone={importOutcome.mode === "ia" ? "success" : "info"}
+              icon={importOutcome.mode === "ia" ? Sparkles : Globe}
+              title={
+                importOutcome.mode === "ia"
+                  ? "Fiche pré-remplie depuis le site"
+                  : "Fiche partiellement pré-remplie depuis le site"
+              }
+              action={
+                importOutcome.conflictKeys.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => applyImportedFields(true)}
+                    className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-brand-700 shadow-sm ring-1 ring-brand-200 transition hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                  >
+                    Remplacer les champs existants
+                  </button>
+                ) : undefined
+              }
+            >
+              <p>
+                {importOutcome.filledCount > 0
+                  ? `${importOutcome.filledCount} champ${importOutcome.filledCount > 1 ? "s" : ""} vide${importOutcome.filledCount > 1 ? "s" : ""} pré-rempli${importOutcome.filledCount > 1 ? "s" : ""}.`
+                  : "Aucun nouveau champ vide n'a été rempli."}{" "}
+                {importOutcome.conflictKeys.length > 0
+                  ? `${importOutcome.conflictKeys.length} champ${importOutcome.conflictKeys.length > 1 ? "s" : ""} déjà rempli${importOutcome.conflictKeys.length > 1 ? "s" : ""} (${importOutcome.conflictKeys
+                      .map((key) => IMPORT_FIELD_LABELS[key])
+                      .join(", ")}) ${importOutcome.conflictKeys.length > 1 ? "ont" : "a"} été conservé${importOutcome.conflictKeys.length > 1 ? "s" : ""}.`
+                  : ""}{" "}
+                Vérifiez et corrigez si besoin, puis cliquez sur « Enregistrer le profil » : rien n&apos;est
+                enregistré automatiquement.
+              </p>
+              {importOutcome.notice ? (
+                <p className="mt-1.5 text-xs opacity-80">{importOutcome.notice}</p>
+              ) : null}
+            </Alert>
+          ) : null}
+
           {/* Identité */}
           <section className={cx(cardBase, "p-5 sm:p-6 lg:p-7")}>
             <SectionHeading
@@ -306,7 +465,11 @@ export default function ProfileForm() {
                   className={inputBase}
                 />
               </Field>
-              <Field label="Site web" htmlFor="website">
+              <Field
+                label="Site web"
+                htmlFor="website"
+                hint="Lit le site et pré-remplit la fiche (1 crédit IA, aucun Firecrawl). Rien n'est enregistré avant votre validation."
+              >
                 <input
                   id="website"
                   type="text"
@@ -316,6 +479,25 @@ export default function ProfileForm() {
                   maxLength={300}
                   className={inputBase}
                 />
+                <button
+                  type="button"
+                  onClick={handleImportFromWebsite}
+                  disabled={importing || !form.website.trim()}
+                  className={cx(btnSecondary, "mt-2 w-full text-xs")}
+                  aria-busy={importing}
+                >
+                  {importing ? (
+                    <>
+                      <Spinner className="h-3.5 w-3.5" />
+                      Analyse du site…
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      Remplir depuis le site
+                    </>
+                  )}
+                </button>
               </Field>
               <Field
                 label="Email de contact"

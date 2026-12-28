@@ -64,6 +64,25 @@ export type Profile = {
   updatedAt: string;
 };
 
+/** Champs de la fiche entreprise pré-remplis depuis un site web. */
+export type WebsiteImportFields = {
+  companyName: string;
+  activity: string;
+  offer: string;
+  valueProps: string;
+  zone: string;
+  website: string;
+  email: string;
+  phone: string;
+};
+
+/** Réponse de POST /api/profile/import-website. */
+export type WebsiteImportResponse = {
+  fields: WebsiteImportFields;
+  mode: "ia" | "local";
+  notice: string | null;
+};
+
 export type Instructions = {
   content: string;
   emailLength: EmailLength;
