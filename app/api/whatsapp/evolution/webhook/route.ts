@@ -3,9 +3,11 @@ import { after } from "next/server";
 import { jsonError, serverError } from "@/lib/api";
 import { getWhatsAppAccessContext } from "@/lib/whatsapp/access";
 import {
+  ensureEvolutionBehaviorSettings,
   evolutionConnectionFromWebhook,
   evolutionIncomingFromWebhook,
   getEvolutionWebhookSecret,
+  markEvolutionMessageRead,
   parseEvolutionWebhookPayload,
 } from "@/lib/whatsapp/evolution";
 import {
@@ -64,6 +66,9 @@ export async function POST(request: Request) {
           phone: connection.phone || undefined,
           error: connection.error,
         });
+        if (connection.state === "CONNECTED") {
+          await ensureEvolutionBehaviorSettings(event.instance).catch(() => undefined);
+        }
         continue;
       }
 
@@ -76,6 +81,14 @@ export async function POST(request: Request) {
       if (!incoming) continue;
       const settings = settingsFromRow(row, "evolution", ctx.isAdmin);
       await processIncomingItem(userId, settings, incoming);
+      if (!incoming.fromMe) {
+        // Marque le message comme lu (coche bleue) et fait apparaître l'agent comme actif.
+        await markEvolutionMessageRead(event.instance, {
+          remoteJid: incoming.chatId,
+          id: incoming.eventId,
+          fromMe: false,
+        }).catch(() => undefined);
+      }
       processed += 1;
       affectedUsers.add(userId);
     }

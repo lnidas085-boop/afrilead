@@ -380,6 +380,75 @@ function evolutionNumber(to: string): string {
   return value.replace(/\D/g, "");
 }
 
+/**
+ * Comportement humain de l'instance Evolution (anti-blocage WhatsApp) :
+ * toujours en ligne, messages entrants marqués comme lus, groupes ignorés.
+ * Appliqué une seule fois par processus puis mémorisé côté Evolution.
+ */
+const behaviorConfigured = new Map<string, Promise<void>>();
+
+export async function ensureEvolutionBehaviorSettings(instanceName: string): Promise<void> {
+  if (!instanceName) return;
+  const existing = behaviorConfigured.get(instanceName);
+  if (existing) return existing;
+  const promise = evoRequest<unknown>(`/settings/set/${encodeURIComponent(instanceName)}`, {
+    method: "POST",
+    body: {
+      rejectCall: false,
+      msgCall: "",
+      groupsIgnore: true,
+      alwaysOnline: true,
+      readMessages: true,
+      readStatus: false,
+      syncFullHistory: false,
+    },
+    timeoutMs: 15_000,
+  })
+    .then(() => undefined)
+    .catch((error) => {
+      behaviorConfigured.delete(instanceName);
+      throw error;
+    });
+  behaviorConfigured.set(instanceName, promise);
+  return promise;
+}
+
+export type EvolutionPresence = "available" | "unavailable" | "composing" | "recording" | "paused";
+
+/** Met à jour la présence (en ligne, en train d'écrire, etc.) pour un contact. */
+export async function sendEvolutionPresence(
+  instanceName: string,
+  to: string,
+  presence: EvolutionPresence,
+): Promise<void> {
+  await evoRequest<unknown>(`/chat/sendPresence/${encodeURIComponent(instanceName)}`, {
+    method: "POST",
+    body: { number: evolutionNumber(to), presence },
+    timeoutMs: 8_000,
+  });
+}
+
+/** Marque un message entrant comme lu (coche bleue côté prospect). */
+export async function markEvolutionMessageRead(
+  instanceName: string,
+  input: { remoteJid: string; id: string; fromMe?: boolean },
+): Promise<void> {
+  if (!instanceName || !input.remoteJid || !input.id) return;
+  await evoRequest<unknown>(`/chat/markMessageAsRead/${encodeURIComponent(instanceName)}`, {
+    method: "POST",
+    body: {
+      readMessages: [
+        {
+          remoteJid: input.remoteJid,
+          fromMe: input.fromMe ?? false,
+          id: input.id,
+        },
+      ],
+    },
+    timeoutMs: 8_000,
+  });
+}
+
 export async function sendEvolutionText(
   instanceName: string,
   to: string,
@@ -387,18 +456,28 @@ export async function sendEvolutionText(
   options: { typingMs?: number } = {},
 ): Promise<{ id: string }> {
   const typingMs = Math.max(0, Math.min(4000, options.typingMs ?? 0));
-  const payload = await evoRequest<unknown>(`/message/sendText/${encodeURIComponent(instanceName)}`, {
-    method: "POST",
-    body: {
-      number: evolutionNumber(to),
-      text: message,
-      ...(typingMs > 0 ? { delay: typingMs } : {}),
-    },
-    timeoutMs: 45_000 + typingMs,
-  });
-  const outer = asRecord(payload) ?? {};
-  const key = asRecord(outer.key) ?? asRecord(asRecord(outer.message)?.key) ?? {};
-  return { id: text(key.id) || text(outer.id) };
+  await ensureEvolutionBehaviorSettings(instanceName).catch(() => undefined);
+  if (typingMs > 0) {
+    await sendEvolutionPresence(instanceName, to, "composing").catch(() => undefined);
+  }
+  try {
+    const payload = await evoRequest<unknown>(`/message/sendText/${encodeURIComponent(instanceName)}`, {
+      method: "POST",
+      body: {
+        number: evolutionNumber(to),
+        text: message,
+        ...(typingMs > 0 ? { delay: typingMs } : {}),
+      },
+      timeoutMs: 45_000 + typingMs,
+    });
+    const outer = asRecord(payload) ?? {};
+    const key = asRecord(outer.key) ?? asRecord(asRecord(outer.message)?.key) ?? {};
+    return { id: text(key.id) || text(outer.id) };
+  } finally {
+    if (typingMs > 0) {
+      await sendEvolutionPresence(instanceName, to, "paused").catch(() => undefined);
+    }
+  }
 }
 
 /** Déconnecte puis supprime l'instance. Les erreurs 404 sont tolérées. */

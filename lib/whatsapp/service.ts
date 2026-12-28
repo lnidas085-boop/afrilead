@@ -44,6 +44,7 @@ import {
   checkEvolutionApi,
   createEvolutionInstance,
   deleteEvolutionInstance,
+  ensureEvolutionBehaviorSettings,
   evolutionInstanceNameForUser,
   getEvolutionConnectionState,
   getEvolutionQr,
@@ -200,7 +201,10 @@ export async function getWhatsAppStatus(
             name: displayName,
             error: live.lastError,
           });
-          if (live.status === "CONNECTED") await trackSessionConnected(userId, settings.sessionId, "evolution");
+          if (live.status === "CONNECTED") {
+            await trackSessionConnected(userId, settings.sessionId, "evolution");
+            await ensureEvolutionBehaviorSettings(settings.sessionId).catch(() => undefined);
+          }
           probeResult =
             live.status === "CONNECTED"
               ? { ok: true, message: "Connexion Evolution API OK : la session WhatsApp est connectée." }
@@ -367,6 +371,7 @@ export async function createWhatsAppSession(
       const message = error instanceof Error ? error.message : "Configuration du webhook impossible.";
       await updateWhatsAppSessionState(userId, "evolution", { state: initialState, error: message });
     }
+    await ensureEvolutionBehaviorSettings(instanceName).catch(() => undefined);
     const info = await sessionInfoForUser(userId);
     if (!info) throw new WhatsAppServiceError("Session introuvable après création.", 500);
     return { session: info, qrCode: instance.qrCode };
@@ -530,6 +535,7 @@ export async function connectWhatsAppSession(userId: string): Promise<WhatsAppSe
           error: null,
         });
         await trackSessionConnected(userId, settings.sessionId, "evolution");
+        await ensureEvolutionBehaviorSettings(settings.sessionId).catch(() => undefined);
       } else {
         const qr = await getEvolutionQr(settings.sessionId);
         const state = qr.status !== "UNKNOWN" ? qr.status : "CONNECTING";
@@ -587,6 +593,7 @@ export async function getWhatsAppQrCode(userId: string): Promise<WhatsAppQrRespo
       });
       if (live.status === "CONNECTED") {
         await trackSessionConnected(userId, settings.sessionId, "evolution");
+        await ensureEvolutionBehaviorSettings(settings.sessionId).catch(() => undefined);
         return { status: "CONNECTED", qrCode: null, phone: live.phone, error: null };
       }
       const qr = await getEvolutionQr(settings.sessionId);

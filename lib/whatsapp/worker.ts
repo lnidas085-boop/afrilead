@@ -20,6 +20,7 @@ import {
   type WaaIncomingMessage,
 } from "./client";
 import {
+  ensureEvolutionBehaviorSettings,
   getEvolutionConnectionState,
   isEvolutionConfigured,
 } from "./evolution";
@@ -1012,6 +1013,7 @@ async function refreshSessionIfDue(userId: string, settings: WhatsAppSettings): 
           { provider: "evolution" },
           { dedupeKey: `whatsapp_session_connected:${userId}:${settings.sessionId}` },
         );
+        await ensureEvolutionBehaviorSettings(settings.sessionId).catch(() => undefined);
       }
       return live.status === "CONNECTED";
     }
