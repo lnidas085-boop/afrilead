@@ -25,7 +25,7 @@ export function isSasPayConfigured(): boolean {
 }
 
 export function getAppUrl(): string {
-  const raw = (process.env.APP_URL ?? "").trim() || "https://afrilead.vercel.app";
+  const raw = (process.env.APP_URL ?? "").trim() || "https://afrilead-ten.vercel.app";
   return raw.replace(/\/+$/, "");
 }
 

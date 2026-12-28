@@ -3,9 +3,9 @@ import { allowTrackingRequest, extractRequestMeta, ingestClientEvents, trackPayl
 
 function allowedHost(): string {
   try {
-    return new URL(process.env.APP_URL ?? "https://afrilead.vercel.app").hostname.toLowerCase().replace(/^www\./, "");
+    return new URL(process.env.APP_URL ?? "https://afrilead-ten.vercel.app").hostname.toLowerCase().replace(/^www\./, "");
   } catch {
-    return "afrilead.vercel.app";
+    return "afrilead-ten.vercel.app";
   }
 }
 

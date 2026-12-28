@@ -20,6 +20,6 @@ jobs:
             echo "WHATSAPP_CRON_SECRET manquant"
             exit 1
           fi
-          curl -fsS -X POST "https://afrilead.vercel.app/api/whatsapp/worker/cron" \
+          curl -fsS -X POST "https://afrilead-ten.vercel.app/api/whatsapp/worker/cron" \
             -H "x-cron-secret: $CRON_SECRET" \
             --max-time 90
