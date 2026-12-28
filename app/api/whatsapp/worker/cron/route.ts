@@ -2,6 +2,9 @@ import { timingSafeEqual } from "node:crypto";
 import { jsonError, serverError } from "@/lib/api";
 import { runWhatsAppWorkerTick } from "@/lib/whatsapp/worker";
 
+// Le traitement d'un job (IA + envoi Evolution) peut prendre plusieurs dizaines de secondes.
+export const maxDuration = 60;
+
 function secretMatches(provided: string, expected: string): boolean {
   if (!provided || !expected) return false;
   const left = Buffer.from(provided, "utf8");

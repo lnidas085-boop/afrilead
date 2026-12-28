@@ -1,5 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import { after } from "next/server";
+
+// Le traitement en arrière-plan (IA + réponse Evolution) peut dépasser 10 s.
+export const maxDuration = 60;
 import { jsonError, serverError } from "@/lib/api";
 import { getWhatsAppAccessContext } from "@/lib/whatsapp/access";
 import {
