@@ -824,15 +824,37 @@ function ConversationAlertRow({ alert }: { alert: WhatsAppAlert }) {
     <li className="rounded-xl bg-slate-50 px-3 py-2 ring-1 ring-slate-200/70">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <p className="text-xs font-semibold text-slate-800">{alert.reason}</p>
-        <Badge tone={ALERT_TONES[alert.status]}>{ALERT_STATUS_LABELS[alert.status]}</Badge>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge tone="emerald">In-app</Badge>
+          <Badge tone={ALERT_TONES[alert.status]}>WhatsApp : {ALERT_STATUS_LABELS[alert.status]}</Badge>
+          <Badge tone={ALERT_TONES[alert.emailStatus]}>E-mail : {ALERT_STATUS_LABELS[alert.emailStatus]}</Badge>
+        </div>
       </div>
       {alert.summary ? (
         <p className="mt-1 text-[11.5px] leading-relaxed text-slate-600">{alert.summary}</p>
       ) : null}
       {alert.error ? (
-        <p className="mt-1 flex items-start gap-1.5 text-[11px] font-medium text-rose-700">
+        <p
+          className={
+            alert.status === "failed"
+              ? "mt-1 flex items-start gap-1.5 text-[11px] font-medium text-rose-700"
+              : "mt-1 flex items-start gap-1.5 text-[11px] text-slate-500"
+          }
+        >
           <CircleAlert className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
-          {alert.error}
+          WhatsApp : {alert.error}
+        </p>
+      ) : null}
+      {alert.emailError ? (
+        <p
+          className={
+            alert.emailStatus === "failed"
+              ? "mt-1 flex items-start gap-1.5 text-[11px] font-medium text-rose-700"
+              : "mt-1 flex items-start gap-1.5 text-[11px] text-slate-500"
+          }
+        >
+          <CircleAlert className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+          E-mail : {alert.emailError}
         </p>
       ) : null}
     </li>

@@ -33,7 +33,21 @@ export function normalizePhone(raw: string, countryCode: string): string | null 
   return result;
 }
 
-/** Clé de comparaison pour repérer les doublons (numéro normalisé ou chiffres bruts). */
+/**
+ * Compare deux numéros en ignorant un éventuel suffixe de session fournisseur
+ * (ex. « 237655740092:3 » côté WaaConnect / Evolution).
+ */
+export function samePhoneNumber(a: string, b: string, countryCode: string): boolean {
+  const strip = (value: string) => (value ?? "").split(":")[0] ?? value ?? "";
+  const left = normalizePhone(strip(a), countryCode);
+  const right = normalizePhone(strip(b), countryCode);
+  if (left && right) return left === right;
+  const leftDigits = strip(a).replace(/\D/g, "");
+  const rightDigits = strip(b).replace(/\D/g, "");
+  return leftDigits.length > 0 && leftDigits === rightDigits;
+}
+
+/** Clé de comparaison pour repérer des doublons (numéro normalisé ou chiffres bruts). */
 export function phoneKey(raw: string, countryCode: string): string {
   const normalized = normalizePhone(raw, countryCode);
   if (normalized) return normalized;

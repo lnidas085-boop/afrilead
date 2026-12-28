@@ -474,6 +474,11 @@ export type WhatsAppStatusResponse = {
   settings: WhatsAppSettings;
   worker: WhatsAppWorkerInfo;
   ai: WhatsAppAiInfo;
+  /** Canaux d'alerte disponibles pour le responsable (in-app toujours actif). */
+  alerts: {
+    emailConfigured: boolean;
+    accountEmail: string;
+  };
   probe?: { ok: boolean; message: string };
 };
 
@@ -560,17 +565,24 @@ export type WhatsAppAppointment = {
   createdAt: string;
 };
 
+export type WhatsAppAlertDeliveryStatus = "pending" | "sent" | "failed" | "skipped";
+
 export type WhatsAppAlert = {
   id: number;
   conversationId: number | null;
   prospectId: number | null;
   reason: string;
   summary: string;
-  status: "pending" | "sent" | "failed";
+  /** Statut de l'envoi WhatsApp optionnel au responsable. */
+  status: WhatsAppAlertDeliveryStatus;
   error: string | null;
+  /** Statut de l'envoi de l'e-mail d'alerte. */
+  emailStatus: WhatsAppAlertDeliveryStatus;
+  emailError: string | null;
   acknowledgedAt: string | null;
   createdAt: string;
   sentAt: string | null;
+  emailSentAt: string | null;
 };
 
 export type WhatsAppConversationDetail = WhatsAppConversationSummary & {

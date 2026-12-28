@@ -73,16 +73,18 @@ export const TEMPERATURE_TONES: Record<WhatsAppTemperature, BadgeTone> = {
   hot: "rose",
 };
 
-export const ALERT_TONES: Record<"pending" | "sent" | "failed", BadgeTone> = {
+export const ALERT_TONES: Record<"pending" | "sent" | "failed" | "skipped", BadgeTone> = {
   pending: "amber",
   sent: "emerald",
   failed: "rose",
+  skipped: "slate",
 };
 
-export const ALERT_STATUS_LABELS: Record<"pending" | "sent" | "failed", string> = {
+export const ALERT_STATUS_LABELS: Record<"pending" | "sent" | "failed" | "skipped", string> = {
   pending: "En attente d'envoi",
-  sent: "Alerte envoyée au responsable",
-  failed: "Échec de l'alerte",
+  sent: "Envoyée au responsable",
+  failed: "Échec d'envoi",
+  skipped: "Non envoyée",
 };
 
 export const DAY_LABELS: Array<{ value: number; label: string }> = [

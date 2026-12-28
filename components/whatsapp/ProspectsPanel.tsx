@@ -84,9 +84,6 @@ export default function ProspectsPanel({
   if (!status.settings.enabled) {
     blockers.push("Activez l'agent WhatsApp dans l'onglet Configuration.");
   }
-  if (!status.settings.ownerPhone) {
-    blockers.push("Renseignez le numéro WhatsApp du responsable (alertes leads chauds).");
-  }
   if (!status.ai.configured) {
     blockers.push("Configurez un fournisseur d'IA (clés FREEMODEL_API_KEY ou ARENA_API_KEY côté serveur) : aucune relance de secours n'est envoyée sans IA.");
   }

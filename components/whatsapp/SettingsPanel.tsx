@@ -648,8 +648,9 @@ export default function SettingsPanel({
                   <span className="block text-sm font-semibold text-slate-900">Activer l&apos;agent WhatsApp</span>
                   <span className="mt-1 block text-xs leading-relaxed text-slate-600">
                     Autorise l&apos;envoi des messages, les réponses automatiques et les alertes. En cas de
-                    désactivation, plus aucun message n&apos;est envoyé. La session doit être connectée et
-                    le numéro du responsable renseigné.
+                    désactivation, plus aucun message n&apos;est envoyé. La session doit être connectée.
+                    Les alertes leads chauds restent toujours visibles dans l&apos;application ; le
+                    WhatsApp et l&apos;e-mail au responsable sont des canaux complémentaires.
                   </span>
                   {!form.enabled && !canEnable ? (
                     <span className="mt-1.5 block text-[11px] font-medium text-amber-700">
@@ -661,9 +662,9 @@ export default function SettingsPanel({
             </div>
 
             <Field
-              label="Numéro WhatsApp du responsable (alertes leads chauds)"
+              label="Numéro WhatsApp du responsable (optionnel)"
               htmlFor="wa-owner-phone"
-              hint="Numéro personnel qui reçoit les alertes WhatsApp lorsqu'un prospect est chaud ou qu'un rendez-vous est fixé. Il doit être différent du numéro de l'agent. Format international recommandé."
+              hint="Numéro personnel qui reçoit en plus les alertes WhatsApp lorsqu'un prospect est chaud ou qu'un rendez-vous est fixé. Il doit être différent du numéro de l'agent ; laissez vide pour recevoir uniquement les alertes in-app et e-mail. Format international recommandé."
             >
               <input
                 id="wa-owner-phone"
@@ -675,6 +676,28 @@ export default function SettingsPanel({
                 autoComplete="tel"
               />
             </Field>
+
+            <div className="rounded-2xl bg-slate-50/80 p-4 text-xs leading-relaxed text-slate-600 ring-1 ring-slate-200/80">
+              <p className="font-semibold text-slate-800">Canaux d&apos;alerte actifs</p>
+              <ul className="mt-1.5 space-y-1">
+                <li>
+                  <span className="font-medium text-emerald-700">Alerte in-app :</span> toujours active dans
+                  l&apos;onglet Conversations et en bannière.
+                </li>
+                <li>
+                  <span className="font-medium text-slate-700">E-mail :</span>{" "}
+                  {status.alerts.emailConfigured
+                    ? `envoyé à ${status.alerts.accountEmail || "l'adresse du compte"}`
+                    : "service non configuré (RESEND_API_KEY manquant)"}
+                </li>
+                <li>
+                  <span className="font-medium text-slate-700">WhatsApp :</span>{" "}
+                  {status.settings.ownerPhone
+                    ? "envoyé au numéro du responsable s'il diffère de l'agent"
+                    : "désactivé (aucun numéro de responsable renseigné)"}
+                </li>
+              </ul>
+            </div>
 
             <Field
               label="Instructions personnalisées de l'agent"

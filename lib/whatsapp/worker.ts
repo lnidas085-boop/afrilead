@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { getPublicAiStatus } from "../ai";
-import { normalizePhone } from "../phone";
+import { normalizePhone, samePhoneNumber } from "../phone";
 import { getProfile, getProspect } from "../repo";
 import { trackServerEvent } from "../analytics/server";
 import type { Prospect, WhatsAppMessage, WhatsAppSettings, WhatsAppTemperature } from "../types";
@@ -49,6 +49,7 @@ import {
   listWhatsAppWorkerUserIds,
   rescheduleJob,
   touchWhatsAppHeartbeat,
+  updateAlertEmailStatus,
   updateAlertStatus,
   updateConversation,
   updateOutboundMessage,
@@ -57,6 +58,7 @@ import {
   type ConversationRow,
   type JobRow,
 } from "./repo";
+import { getAccountEmail, sendAlertEmail } from "./email";
 import {
   PLATFORM_DAILY_NEW_LIMIT,
   queueOwnerAlert,
@@ -851,31 +853,84 @@ async function processOwnerAlertJob(
     await failJob(userId, Number(job.id), "Alerte introuvable.");
     return;
   }
-  if (!settings.ownerPhone) {
-    await updateAlertStatus(userId, alert.id, { status: "failed", error: "Numéro WhatsApp du responsable non configuré." });
-    await failJob(userId, Number(job.id), "Numéro WhatsApp du responsable non configuré.");
-    return;
-  }
   const message = typeof payload.message === "string" ? payload.message : alert.summary;
-  try {
-    await sendWhatsAppTextForSettings(settings, settings.ownerPhone, message, { typingMs: 0 });
-    await updateAlertStatus(userId, alert.id, { status: "sent", sentAt: new Date().toISOString(), error: null });
-    await completeJob(userId, Number(job.id));
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : "Envoi impossible.";
-    await updateAlertStatus(userId, alert.id, { status: "failed", error: detail });
-    await failJob(userId, Number(job.id), detail);
+  const profile = await getProfile(userId);
+
+  // 1) Alerte in-app : toujours disponible (l'alerte est déjà enregistrée et affichée).
+  // 2) WhatsApp optionnel : uniquement si un numéro de responsable distinct de l'agent est configuré.
+  const ownerPhone = settings.ownerPhone
+    ? normalizePhone(settings.ownerPhone.split(":")[0] ?? settings.ownerPhone, profile.countryCode) ?? ""
+    : "";
+  const sameAsAgent =
+    Boolean(ownerPhone) &&
+    samePhoneNumber(settings.sessionPhone, settings.ownerPhone, profile.countryCode);
+  if (!ownerPhone || !settings.sessionId) {
+    await updateAlertStatus(userId, alert.id, {
+      status: "skipped",
+      error: !ownerPhone
+        ? "Numéro WhatsApp du responsable non configuré — alerte disponible dans l'application et par e-mail."
+        : "Aucune session WhatsApp active — alerte disponible dans l'application et par e-mail.",
+    });
+  } else if (sameAsAgent) {
+    await updateAlertStatus(userId, alert.id, {
+      status: "skipped",
+      error:
+        "Numéro du responsable identique à celui de l'agent WhatsApp — envoi WhatsApp désactivé pour éviter les boucles. Alerte disponible dans l'application et par e-mail.",
+    });
+  } else {
+    try {
+      await sendWhatsAppTextForSettings(settings, ownerPhone, message, { typingMs: 0 });
+      await updateAlertStatus(userId, alert.id, { status: "sent", sentAt: new Date().toISOString(), error: null });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "Envoi impossible.";
+      await updateAlertStatus(userId, alert.id, { status: "failed", error: detail });
+    }
   }
+
+  // 3) E-mail au titulaire du compte (Resend si configuré).
+  const accountEmail = await getAccountEmail(userId);
+  const emailSubject = `🔔 ${alert.reason} — ${profile.companyName || "AfriLead"}`;
+  const emailText = [
+    alert.reason,
+    "",
+    alert.summary,
+    "",
+    message,
+    "",
+    "Alerte envoyée automatiquement par l'agent WhatsApp AfriLead.",
+  ]
+    .filter((line, index, lines) => line !== "" || lines[index - 1] !== "")
+    .join("\n");
+  if (!accountEmail) {
+    await updateAlertEmailStatus(userId, alert.id, {
+      status: "skipped",
+      error: "Aucune adresse e-mail sur le compte.",
+    });
+  } else {
+    const result = await sendAlertEmail({ to: accountEmail, subject: emailSubject, text: emailText });
+    if (result.status === "sent") {
+      await updateAlertEmailStatus(userId, alert.id, {
+        status: "sent",
+        sentAt: new Date().toISOString(),
+        error: null,
+      });
+    } else {
+      await updateAlertEmailStatus(userId, alert.id, { status: result.status, error: result.error });
+    }
+  }
+
+  await completeJob(userId, Number(job.id));
 }
 
 export async function processJob(userId: string, job: JobRow): Promise<void> {
   const settings = await getWhatsAppSettings(userId);
-  if (!settings.enabled || !settings.sessionId) {
-    await rescheduleJob(userId, Number(job.id), new Date(Date.now() + 2000));
+  if (job.type === "owner_alert") {
+    // Les alertes déjà créées (in-app + e-mail) doivent être délivrées même si l'agent vient d'être désactivé.
+    await processOwnerAlertJob(userId, job, settings);
     return;
   }
-  if (job.type === "owner_alert") {
-    await processOwnerAlertJob(userId, job, settings);
+  if (!settings.enabled || !settings.sessionId) {
+    await rescheduleJob(userId, Number(job.id), new Date(Date.now() + 2000));
     return;
   }
   if (job.type !== "initial" && job.type !== "reply" && job.type !== "followup") {

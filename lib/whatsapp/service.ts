@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { getPublicAiStatus } from "../ai";
 import { firstIssue } from "../api";
-import { normalizePhone } from "../phone";
+import { normalizePhone, samePhoneNumber } from "../phone";
 import { getProfile, getProspect, listProspects } from "../repo";
 import { trackServerEvent } from "../analytics/server";
 import {
@@ -24,6 +24,7 @@ import {
   type WhatsAppSettings,
   type WhatsAppStatusResponse,
 } from "../types";
+import { getAccountEmail, isAlertEmailConfigured } from "./email";
 import {
   WhatsAppError,
   connectWaaSession,
@@ -168,6 +169,7 @@ export async function getWhatsAppStatus(
   };
   const configured = configuredProviders[provider];
   const ai = await getPublicAiStatus();
+  const accountEmail = (await getAccountEmail(userId)) ?? "";
   const heartbeat = await getWhatsAppHeartbeat();
   const heartbeatMs = heartbeat ? Date.parse(heartbeat) : NaN;
   const localWorkerActive = Number.isFinite(heartbeatMs) && Date.now() - heartbeatMs < 25_000;
@@ -280,6 +282,10 @@ export async function getWhatsAppStatus(
         (provider === "evolution" || localWorkerActive),
     },
     ai: { configured: ai.configured, model: ai.model },
+    alerts: {
+      emailConfigured: isAlertEmailConfigured(),
+      accountEmail,
+    },
     ...(probeResult ? { probe: probeResult } : {}),
   };
 }
@@ -803,21 +809,16 @@ export async function saveWhatsAppSettingsFromInput(
     );
   }
   const current = await getWhatsAppSettings(userId);
-  if (input.enabled) {
-    if (!current.sessionId) {
-      throw new WhatsAppServiceError("Créez et connectez une session WhatsApp avant d'activer l'agent.");
-    }
-    if (!ownerPhone) {
-      throw new WhatsAppServiceError(
-        "Renseignez le numéro WhatsApp du responsable (pour recevoir les alertes de leads chauds) avant d'activer l'agent.",
-      );
-    }
-    const sessionPhone = normalizePhone(current.sessionPhone, profile.countryCode);
-    if (sessionPhone && sessionPhone === ownerPhone) {
-      throw new WhatsAppServiceError(
-        "Le numéro du responsable doit être différent du numéro WhatsApp de l'agent.",
-      );
-    }
+  // Le numéro WhatsApp du responsable est optionnel : les alertes restent
+  // toujours disponibles dans l'application et par e-mail. S'il est renseigné,
+  // il doit être distinct du numéro de l'agent pour éviter les boucles.
+  if (ownerPhone && samePhoneNumber(current.sessionPhone, ownerPhone, profile.countryCode)) {
+    throw new WhatsAppServiceError(
+      "Le numéro du responsable est identique au numéro WhatsApp de l'agent : utilisez un autre numéro ou laissez le champ vide (alertes in-app et e-mail).",
+    );
+  }
+  if (input.enabled && !current.sessionId) {
+    throw new WhatsAppServiceError("Créez et connectez une session WhatsApp avant d'activer l'agent.");
   }
   const days = Array.from(new Set(input.availabilityDays)).sort((a, b) => a - b);
   return saveWhatsAppSettings(userId, {
@@ -993,11 +994,6 @@ export async function launchWhatsAppConversations(
     );
   }
   await assertSessionConnected(userId, settings);
-  if (!settings.ownerPhone) {
-    throw new WhatsAppServiceError(
-      "Renseignez le numéro WhatsApp du responsable (alertes leads chauds) dans l'onglet Configuration.",
-    );
-  }
   const profile = await getProfile(userId);
   if (!profile.companyName.trim() || !(profile.offer.trim() || profile.activity.trim())) {
     throw new WhatsAppServiceError(
@@ -1222,7 +1218,10 @@ export async function acknowledgeWhatsAppAlert(
   return updated;
 }
 
-/** Crée une alerte lead chaud et planifie sa notification WhatsApp au responsable. */
+/**
+ * Crée une alerte lead chaud (visible immédiatement in-app) et planifie sa
+ * notification optionnelle par WhatsApp et par e-mail au responsable.
+ */
 export async function queueOwnerAlert(
   userId: string,
   input: {

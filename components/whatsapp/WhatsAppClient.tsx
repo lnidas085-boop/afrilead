@@ -58,15 +58,35 @@ function AlertBanner({
           <div className="min-w-0">
             <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-amber-950">
               {alert.reason}
-              <Badge tone={ALERT_TONES[alert.status]}>{ALERT_STATUS_LABELS[alert.status]}</Badge>
+              <Badge tone="emerald">Alerte in-app</Badge>
+              <Badge tone={ALERT_TONES[alert.status]}>WhatsApp : {ALERT_STATUS_LABELS[alert.status]}</Badge>
+              <Badge tone={ALERT_TONES[alert.emailStatus]}>E-mail : {ALERT_STATUS_LABELS[alert.emailStatus]}</Badge>
             </p>
             {alert.summary ? (
               <p className="mt-1 text-xs leading-relaxed text-amber-900/90">{alert.summary}</p>
             ) : null}
             {alert.error ? (
-              <p className="mt-1 flex items-start gap-1.5 text-[11px] font-medium text-rose-700">
+              <p
+                className={
+                  alert.status === "failed"
+                    ? "mt-1 flex items-start gap-1.5 text-[11px] font-medium text-rose-700"
+                    : "mt-1 flex items-start gap-1.5 text-[11px] text-amber-800/80"
+                }
+              >
                 <CircleAlert className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
                 {alert.error}
+              </p>
+            ) : null}
+            {alert.emailError ? (
+              <p
+                className={
+                  alert.emailStatus === "failed"
+                    ? "mt-1 flex items-start gap-1.5 text-[11px] font-medium text-rose-700"
+                    : "mt-1 flex items-start gap-1.5 text-[11px] text-amber-800/80"
+                }
+              >
+                <CircleAlert className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+                E-mail : {alert.emailError}
               </p>
             ) : null}
             <p className="mt-1 text-[11px] text-amber-800/70">{formatDateTime(alert.createdAt)}</p>
@@ -424,8 +444,13 @@ export default function WhatsAppClient() {
                   </span>
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  Leads chauds et rendez-vous confirmés : l&apos;alerte est envoyée sur votre WhatsApp
-                  responsable (+{status.settings.ownerPhone || "non configuré"}).
+                  Leads chauds et rendez-vous confirmés : alerte toujours visible ici, complétée par e-mail
+                  {status.alerts.emailConfigured
+                    ? ` (${status.alerts.accountEmail || "adresse du compte"})`
+                    : " (service e-mail non configuré)"}
+                  {status.settings.ownerPhone
+                    ? ` et WhatsApp (+${status.settings.ownerPhone}).`
+                    : " ; WhatsApp désactivé (aucun numéro de responsable)."}
                 </p>
               </div>
               {openAlerts.slice(0, 5).map((alert) => (

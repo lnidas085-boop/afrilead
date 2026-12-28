@@ -1093,6 +1093,28 @@ export async function insertAppointment(
 
 /* --------------------------------- Alertes --------------------------------- */
 
+const globalForAlertSchema = globalThis as unknown as {
+  __afrileadWhatsAppAlertColumns?: Promise<void>;
+};
+
+/**
+ * Colonnes ajoutées après coup pour le suivi des canaux d'alerte (WhatsApp
+ * optionnel + e-mail). Créées à la demande, sans migration manuelle.
+ */
+async function ensureAlertColumns(): Promise<void> {
+  if (!globalForAlertSchema.__afrileadWhatsAppAlertColumns) {
+    globalForAlertSchema.__afrileadWhatsAppAlertColumns = (async () => {
+      await query("ALTER TABLE whatsapp_alerts ADD COLUMN IF NOT EXISTS email_status text NOT NULL DEFAULT 'pending'");
+      await query("ALTER TABLE whatsapp_alerts ADD COLUMN IF NOT EXISTS email_error text");
+      await query("ALTER TABLE whatsapp_alerts ADD COLUMN IF NOT EXISTS email_sent_at timestamptz");
+    })().catch((error) => {
+      globalForAlertSchema.__afrileadWhatsAppAlertColumns = undefined;
+      throw error;
+    });
+  }
+  await globalForAlertSchema.__afrileadWhatsAppAlertColumns;
+}
+
 type RawAlertRow = {
   id: string | number;
   conversation_id: string | number | null;
@@ -1105,7 +1127,16 @@ type RawAlertRow = {
   acknowledged_at: Date | string | null;
   created_at: Date | string;
   sent_at: Date | string | null;
+  email_status?: string | null;
+  email_error?: string | null;
+  email_sent_at?: Date | string | null;
 };
+
+function alertDeliveryStatus(
+  raw: string | null | undefined,
+): WhatsAppAlert["status"] {
+  return raw === "sent" || raw === "failed" || raw === "skipped" ? raw : "pending";
+}
 
 function mapAlert(row: RawAlertRow): WhatsAppAlert {
   return {
@@ -1114,11 +1145,14 @@ function mapAlert(row: RawAlertRow): WhatsAppAlert {
     prospectId: row.prospect_id === null ? null : Number(row.prospect_id),
     reason: row.reason,
     summary: row.summary,
-    status: row.status === "sent" || row.status === "failed" ? row.status : "pending",
+    status: alertDeliveryStatus(row.status),
     error: row.error,
+    emailStatus: alertDeliveryStatus(row.email_status),
+    emailError: row.email_error ?? null,
     acknowledgedAt: toIsoOrNull(row.acknowledged_at),
     createdAt: toIso(row.created_at),
     sentAt: toIsoOrNull(row.sent_at),
+    emailSentAt: toIsoOrNull(row.email_sent_at ?? null),
   };
 }
 
@@ -1131,9 +1165,10 @@ export async function createAlert(
     summary: string;
   },
 ): Promise<WhatsAppAlert> {
+  await ensureAlertColumns();
   const rows = await query<RawAlertRow>(
-    `INSERT INTO whatsapp_alerts (user_id, conversation_id, prospect_id, reason, summary, status, created_at)
-     VALUES ($1, $2, $3, $4, $5, 'pending', $6)
+    `INSERT INTO whatsapp_alerts (user_id, conversation_id, prospect_id, reason, summary, status, email_status, created_at)
+     VALUES ($1, $2, $3, $4, $5, 'pending', 'pending', $6)
      RETURNING *`,
     [userId, input.conversationId, input.prospectId, input.reason, input.summary, nowIso()],
   );
@@ -1141,6 +1176,7 @@ export async function createAlert(
 }
 
 export async function getAlert(userId: string, id: number): Promise<WhatsAppAlert | null> {
+  await ensureAlertColumns();
   const rows = await query<RawAlertRow>(
     "SELECT * FROM whatsapp_alerts WHERE user_id = $1 AND id = $2",
     [userId, id],
@@ -1159,15 +1195,37 @@ export async function setAlertJob(userId: string, id: number, jobId: number): Pr
 export async function updateAlertStatus(
   userId: string,
   id: number,
-  input: { status: "pending" | "sent" | "failed"; error?: string | null; sentAt?: string | null },
+  input: {
+    status: WhatsAppAlert["status"];
+    error?: string | null;
+    sentAt?: string | null;
+  },
 ): Promise<void> {
+  await ensureAlertColumns();
   await query(
     "UPDATE whatsapp_alerts SET status = $3, error = $4, sent_at = $5 WHERE user_id = $1 AND id = $2",
     [userId, id, input.status, input.error ?? null, input.sentAt ?? null],
   );
 }
 
+export async function updateAlertEmailStatus(
+  userId: string,
+  id: number,
+  input: {
+    status: WhatsAppAlert["emailStatus"];
+    error?: string | null;
+    sentAt?: string | null;
+  },
+): Promise<void> {
+  await ensureAlertColumns();
+  await query(
+    "UPDATE whatsapp_alerts SET email_status = $3, email_error = $4, email_sent_at = $5 WHERE user_id = $1 AND id = $2",
+    [userId, id, input.status, input.error ?? null, input.sentAt ?? null],
+  );
+}
+
 export async function listAlerts(userId: string, limit = 50): Promise<WhatsAppAlert[]> {
+  await ensureAlertColumns();
   const rows = await query<RawAlertRow>(
     "SELECT * FROM whatsapp_alerts WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2",
     [userId, limit],
@@ -1179,6 +1237,7 @@ export async function listAlertsByConversation(
   userId: string,
   conversationId: number,
 ): Promise<WhatsAppAlert[]> {
+  await ensureAlertColumns();
   const rows = await query<RawAlertRow>(
     "SELECT * FROM whatsapp_alerts WHERE user_id = $1 AND conversation_id = $2 ORDER BY created_at DESC, id DESC",
     [userId, conversationId],
