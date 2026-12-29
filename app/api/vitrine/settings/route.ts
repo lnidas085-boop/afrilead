@@ -6,6 +6,10 @@ import { isValidSlug, saveVitrineSettings } from "@/lib/vitrine/repo";
 const settingsSchema = z.object({
   slug: z.string().trim().max(60).default(""),
   published: z.boolean().default(false),
+  companyName: z.string().trim().max(160).default(""),
+  activity: z.string().trim().max(300).default(""),
+  offer: z.string().trim().max(2000).default(""),
+  valueProps: z.string().trim().max(2000).default(""),
   headline: z.string().trim().max(200).default(""),
   description: z.string().trim().max(4000).default(""),
   hours: z.string().trim().max(500).default(""),

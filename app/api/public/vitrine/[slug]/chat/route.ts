@@ -1,6 +1,6 @@
 import { jsonError, readJson, serverError } from "@/lib/api";
 import { answerPublicQuestion } from "@/lib/vitrine/chatbot";
-import { getPublishedVitrineBySlug } from "@/lib/vitrine/repo";
+import { effectiveVitrineProfile, getPublishedVitrineBySlug } from "@/lib/vitrine/repo";
 
 export const maxDuration = 60;
 
@@ -32,7 +32,7 @@ export async function POST(
       slug: vitrine.settings.slug,
       sessionId,
       question,
-      profile: vitrine.profile,
+      profile: effectiveVitrineProfile(vitrine.profile, vitrine.settings),
       services: vitrine.services,
       persist: true,
     });

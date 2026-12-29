@@ -51,6 +51,10 @@ type SettingsRow = {
   user_id: string;
   slug: string;
   published: boolean;
+  company_name: string;
+  activity: string;
+  offer: string;
+  value_props: string;
   headline: string;
   description: string;
   hours: string;
@@ -67,6 +71,10 @@ function mapSettings(row: SettingsRow): VitrineSettings {
   return {
     slug: row.slug,
     published: Boolean(row.published),
+    companyName: row.company_name ?? "",
+    activity: row.activity ?? "",
+    offer: row.offer ?? "",
+    valueProps: row.value_props ?? "",
     headline: row.headline ?? "",
     description: row.description ?? "",
     hours: row.hours ?? "",
@@ -91,13 +99,19 @@ export async function getVitrineSettings(userId: string): Promise<VitrineSetting
   const profile = await getProfile(userId);
   const slug = await uniqueSlug(profile.companyName || "entreprise", userId);
   const inserted = await query<SettingsRow>(
-    `INSERT INTO vitrine_settings (user_id, slug, headline, description, zone, contact_email, contact_phone, whatsapp, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    `INSERT INTO vitrine_settings
+       (user_id, slug, company_name, activity, offer, value_props, headline, description, zone,
+        contact_email, contact_phone, whatsapp, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
      ON CONFLICT (user_id) DO NOTHING
      RETURNING *`,
     [
       userId,
       slug,
+      profile.companyName,
+      profile.activity,
+      profile.offer,
+      profile.valueProps,
       profile.activity || profile.companyName,
       profile.valueProps || profile.offer,
       profile.zone,
@@ -118,6 +132,10 @@ export async function getVitrineSettings(userId: string): Promise<VitrineSetting
 export type VitrineSettingsInput = {
   slug: string;
   published: boolean;
+  companyName: string;
+  activity: string;
+  offer: string;
+  valueProps: string;
   headline: string;
   description: string;
   hours: string;
@@ -145,14 +163,19 @@ export async function saveVitrineSettings(
   }
   const rows = await query<SettingsRow>(
     `UPDATE vitrine_settings SET
-       slug = $2, published = $3, headline = $4, description = $5, hours = $6, zone = $7,
-       contact_email = $8, contact_phone = $9, whatsapp = $10, chatbot_enabled = $11, updated_at = $12
+       slug = $2, published = $3, company_name = $4, activity = $5, offer = $6, value_props = $7,
+       headline = $8, description = $9, hours = $10, zone = $11,
+       contact_email = $12, contact_phone = $13, whatsapp = $14, chatbot_enabled = $15, updated_at = $16
      WHERE user_id = $1
      RETURNING *`,
     [
       userId,
       slug,
       input.published,
+      input.companyName,
+      input.activity,
+      input.offer,
+      input.valueProps,
       input.headline,
       input.description,
       input.hours,
@@ -593,6 +616,23 @@ export type PublishedVitrine = {
   services: VitrineService[];
   profile: Profile;
 };
+
+/** Applique les informations propres à la vitrine par-dessus le profil entreprise. */
+export function effectiveVitrineProfile(
+  profile: Profile,
+  settings: VitrineSettings,
+): Profile {
+  return {
+    ...profile,
+    companyName: settings.companyName || profile.companyName,
+    activity: settings.activity || profile.activity,
+    offer: settings.offer || profile.offer,
+    valueProps: settings.valueProps || profile.valueProps,
+    zone: settings.zone || profile.zone,
+    email: settings.contactEmail || profile.email,
+    phone: settings.contactPhone || profile.phone,
+  };
+}
 
 export async function getPublishedVitrineBySlug(slug: string): Promise<PublishedVitrine | null> {
   await ensureVitrineSchema();

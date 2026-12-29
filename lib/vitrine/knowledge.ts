@@ -213,6 +213,40 @@ function tokenize(value: string): string[] {
     .filter((token) => token.length >= 2 && !STOP_WORDS.has(token));
 }
 
+const QUERY_EXPANSIONS: Record<string, string[]> = {
+  payer: ["paiement", "mensualites", "acompte"],
+  paiement: ["payer", "mensualites", "acompte"],
+  paiements: ["paiement", "mensualites", "acompte"],
+  plusieurs: ["mensualites", "paiement", "acompte"],
+  fois: ["mensualites", "paiement", "acompte"],
+  echeance: ["mensualites", "paiement"],
+  echeances: ["mensualites", "paiement"],
+  echelonner: ["mensualites", "paiement"],
+  mensualite: ["paiement", "plusieurs"],
+  mensualites: ["paiement", "plusieurs"],
+  prix: ["tarif", "cout"],
+  tarif: ["prix", "cout"],
+  tarifs: ["prix", "cout"],
+  cout: ["tarif", "prix"],
+  combien: ["tarif", "prix"],
+  inscrire: ["inscription", "dossier"],
+  inscription: ["inscrire", "dossier", "acompte"],
+  inscriptions: ["inscription", "dossier", "acompte"],
+  prerequis: ["requis", "niveau"],
+  condition: ["prerequis", "modalites"],
+  conditions: ["prerequis", "modalites"],
+  rembourser: ["remboursable", "annulation"],
+  remboursement: ["remboursable", "annulation"],
+  annuler: ["annulation", "report"],
+  annulation: ["remboursable", "report"],
+  horaires: ["horaire", "ouvert"],
+  contacter: ["contact", "telephone"],
+  diplome: ["attestation", "certificat"],
+  certificat: ["attestation"],
+  financement: ["finance", "cpf"],
+  travail: ["emploi", "insertion"],
+};
+
 export type RetrievedPassage = {
   title: string;
   content: string;
@@ -220,7 +254,10 @@ export type RetrievedPassage = {
 };
 
 export function rankChunks(question: string, chunks: RetrievalChunk[]): RetrievedPassage[] {
-  const queryTokens = Array.from(new Set(tokenize(question)));
+  const baseTokens = tokenize(question);
+  const queryTokens = Array.from(
+    new Set(baseTokens.flatMap((token) => [token, ...(QUERY_EXPANSIONS[token] ?? [])])),
+  );
   if (queryTokens.length === 0 || chunks.length === 0) return [];
   const scored = chunks
     .map((chunk) => {

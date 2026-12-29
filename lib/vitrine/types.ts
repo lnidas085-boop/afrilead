@@ -1,6 +1,10 @@
 export type VitrineSettings = {
   slug: string;
   published: boolean;
+  companyName: string;
+  activity: string;
+  offer: string;
+  valueProps: string;
   headline: string;
   description: string;
   hours: string;

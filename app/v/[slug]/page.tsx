@@ -3,7 +3,7 @@ import { connection } from "next/server";
 import { notFound } from "next/navigation";
 import PublicVitrineClient from "@/components/vitrine/PublicVitrineClient";
 import { getAiBackend } from "@/lib/ai";
-import { getPublishedVitrineBySlug } from "@/lib/vitrine/repo";
+import { effectiveVitrineProfile, getPublishedVitrineBySlug } from "@/lib/vitrine/repo";
 
 export const instant = false;
 
@@ -13,10 +13,11 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug } = await params;
   const vitrine = await getPublishedVitrineBySlug(slug);
   if (!vitrine) return { title: "Vitrine introuvable — AfriLead" };
-  const name = vitrine.profile.companyName || "Entreprise";
+  const company = effectiveVitrineProfile(vitrine.profile, vitrine.settings);
+  const name = company.companyName || "Entreprise";
   const description =
     vitrine.settings.headline ||
-    vitrine.profile.activity ||
+    company.activity ||
     `Découvrez les services de ${name} et posez vos questions.`;
   return {
     title: `${name} — Services et contact`,
@@ -31,6 +32,7 @@ export default async function PublicVitrinePage({ params }: PageProps) {
   if (!vitrine) notFound();
 
   const chatbotReady = vitrine.settings.chatbotEnabled && getAiBackend() !== "demo";
+  const company = effectiveVitrineProfile(vitrine.profile, vitrine.settings);
 
   return (
     <PublicVitrineClient
@@ -38,14 +40,14 @@ export default async function PublicVitrinePage({ params }: PageProps) {
         slug: vitrine.settings.slug,
         settings: vitrine.settings,
         company: {
-          name: vitrine.profile.companyName,
-          activity: vitrine.profile.activity,
-          offer: vitrine.profile.offer,
-          valueProps: vitrine.profile.valueProps,
-          zone: vitrine.settings.zone || vitrine.profile.zone,
-          website: vitrine.profile.website,
-          email: vitrine.settings.contactEmail || vitrine.profile.email,
-          phone: vitrine.settings.contactPhone || vitrine.profile.phone,
+          name: company.companyName,
+          activity: company.activity,
+          offer: company.offer,
+          valueProps: company.valueProps,
+          zone: company.zone,
+          website: company.website,
+          email: company.email,
+          phone: company.phone,
         },
         services: vitrine.services,
         chatbotReady,

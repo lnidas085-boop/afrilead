@@ -23,6 +23,10 @@ export async function ensureVitrineSchema(): Promise<void> {
           updated_at timestamptz NOT NULL DEFAULT now()
         )
       `);
+      await query("ALTER TABLE vitrine_settings ADD COLUMN IF NOT EXISTS company_name text NOT NULL DEFAULT ''");
+      await query("ALTER TABLE vitrine_settings ADD COLUMN IF NOT EXISTS activity text NOT NULL DEFAULT ''");
+      await query("ALTER TABLE vitrine_settings ADD COLUMN IF NOT EXISTS offer text NOT NULL DEFAULT ''");
+      await query("ALTER TABLE vitrine_settings ADD COLUMN IF NOT EXISTS value_props text NOT NULL DEFAULT ''");
       await query(`
         CREATE TABLE IF NOT EXISTS vitrine_services (
           id bigserial PRIMARY KEY,

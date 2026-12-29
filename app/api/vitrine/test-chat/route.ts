@@ -2,7 +2,7 @@ import { jsonError, readJson, serverError } from "@/lib/api";
 import { requireUserId } from "@/lib/auth/current-user";
 import { getProfile } from "@/lib/repo";
 import { answerPublicQuestion } from "@/lib/vitrine/chatbot";
-import { getVitrineSettings, listVitrineServices } from "@/lib/vitrine/repo";
+import { effectiveVitrineProfile, getVitrineSettings, listVitrineServices } from "@/lib/vitrine/repo";
 
 export async function POST(request: Request) {
   try {
@@ -23,7 +23,7 @@ export async function POST(request: Request) {
       slug: settings.slug,
       sessionId: `test-${userId}`,
       question: question.slice(0, 600),
-      profile,
+      profile: effectiveVitrineProfile(profile, settings),
       services,
       persist: false,
     });

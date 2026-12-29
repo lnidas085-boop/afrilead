@@ -215,7 +215,7 @@ function OverviewTab({
 
   const publicUrl = settings.published ? `${origin}/v/${settings.slug}`.trim() : "";
   const shareText = publicUrl
-    ? `${dashboard.company.name || "Notre entreprise"} vous présente ses services : ${publicUrl}`
+    ? `${settings.companyName || dashboard.company.name || "Notre entreprise"} vous présente ses services : ${publicUrl}`
     : "";
   const whatsappShareUrl = shareText
     ? `https://wa.me/?text=${encodeURIComponent(shareText)}`
@@ -267,6 +267,48 @@ function OverviewTab({
         {saved ? <Alert tone="success">Modifications enregistrées.</Alert> : null}
 
         <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block">
+            <span className={labelBase}>Nom affiché de l&apos;entreprise</span>
+            <input
+              className={inputBase}
+              maxLength={160}
+              value={form.companyName}
+              onChange={(event) => setForm({ ...form, companyName: event.target.value })}
+              placeholder="Ex. Institut Horizon Formation"
+            />
+          </label>
+          <label className="block">
+            <span className={labelBase}>Activité</span>
+            <input
+              className={inputBase}
+              maxLength={300}
+              value={form.activity}
+              onChange={(event) => setForm({ ...form, activity: event.target.value })}
+              placeholder="Ex. Centre de formation professionnelle"
+            />
+          </label>
+          <label className="block sm:col-span-2">
+            <span className={labelBase}>Offre principale</span>
+            <textarea
+              className={textareaBase}
+              rows={2}
+              maxLength={2000}
+              value={form.offer}
+              onChange={(event) => setForm({ ...form, offer: event.target.value })}
+              placeholder="Ce que propose votre entreprise, en quelques phrases."
+            />
+          </label>
+          <label className="block sm:col-span-2">
+            <span className={labelBase}>Points forts / différenciation</span>
+            <textarea
+              className={textareaBase}
+              rows={2}
+              maxLength={2000}
+              value={form.valueProps}
+              onChange={(event) => setForm({ ...form, valueProps: event.target.value })}
+              placeholder="Ex. Formateurs professionnels, 70 % de pratique, accompagnement à l'insertion."
+            />
+          </label>
           <label className="block sm:col-span-2">
             <span className={labelBase}>Accroche</span>
             <input
