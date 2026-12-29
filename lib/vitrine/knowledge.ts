@@ -1,5 +1,6 @@
 import { inflateRawSync } from "node:zlib";
 import { extractText as extractPdfText } from "unpdf";
+import { firecrawlScrape, isFirecrawlConfigured } from "../firecrawl";
 import type { Profile } from "../types";
 import type { RetrievalChunk } from "./repo";
 import type { VitrineService } from "./types";
@@ -131,17 +132,29 @@ export async function extractTextFromFile(
   throw new Error("Format non pris en charge. Utilisez PDF, DOCX, TXT, Markdown, CSV ou JSON.");
 }
 
-export async function fetchUrlContent(urlInput: string): Promise<string> {
-  let url: URL;
-  try {
-    url = new URL(urlInput);
-  } catch {
-    throw new Error("Adresse de site invalide.");
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error("Seules les adresses http(s) sont acceptées.");
-  }
-  const response = await fetch(url.toString(), {
+/** En dessous de ce seuil, on considère que le HTML statique n'a pas livré le vrai contenu (site JS). */
+const MIN_STATIC_URL_TEXT_CHARS = 150;
+
+function cleanMarkdownToText(markdown: string): string {
+  return decodeEntities(
+    markdown
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+      .replace(/^\s{0,3}>\s?/gm, "")
+      .replace(/(\*\*|__)(.*?)\1/g, "$2")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/^\s*\|.*\|\s*$/gm, (line) => line.replace(/\|/g, " "))
+      .replace(/^\s*[-:|\s]+$/gm, ""),
+  )
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n\s*\n\s*\n+/g, "\n\n")
+    .trim();
+}
+
+async function fetchStaticHtmlText(url: string): Promise<string> {
+  const response = await fetch(url, {
     method: "GET",
     redirect: "follow",
     cache: "no-store",
@@ -154,6 +167,46 @@ export async function fetchUrlContent(urlInput: string): Promise<string> {
   if (!response.ok) throw new Error(`Le site a répondu HTTP ${response.status}.`);
   const raw = (await response.text()).slice(0, 400_000);
   return cleanHtmlToText(raw);
+}
+
+export async function fetchUrlContent(urlInput: string): Promise<string> {
+  let url: URL;
+  try {
+    url = new URL(urlInput);
+  } catch {
+    throw new Error("Adresse de site invalide.");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error("Seules les adresses http(s) sont acceptées.");
+  }
+
+  let staticText = "";
+  let staticError: string | null = null;
+  try {
+    staticText = await fetchStaticHtmlText(url.toString());
+  } catch (error) {
+    staticError = error instanceof Error ? error.message : "Impossible de lire le site.";
+  }
+  if (staticText.length >= MIN_STATIC_URL_TEXT_CHARS) return staticText;
+
+  // Le HTML statique est pauvre : le site est probablement rendu en JavaScript.
+  // On bascule sur Firecrawl (rendu navigateur) si la clé est configurée.
+  if (!isFirecrawlConfigured()) {
+    throw new Error(
+      "Le contenu de cette page n'a pas pu être extrait (site probablement rendu en JavaScript) et la lecture des pages dynamiques n'est pas configurée côté serveur.",
+    );
+  }
+  try {
+    const markdown = await firecrawlScrape(url.toString());
+    const text = cleanMarkdownToText(markdown);
+    if (text.length >= 40) return text;
+    throw new Error("Le site ne contient pas assez de texte exploitable.");
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "Erreur inconnue.";
+    throw new Error(
+      `Impossible de lire le contenu de cette page (site probablement rendu en JavaScript).${staticError ? ` ${staticError}` : ""} ${reason}`.trim(),
+    );
+  }
 }
 
 export function normalizeDocumentText(text: string): string {

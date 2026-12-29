@@ -96,7 +96,11 @@ function extractResults(payload: unknown): FirecrawlSearchResult[] {
   return results;
 }
 
-function providerErrorMessage(status: number, body: string): string {
+function providerErrorMessage(
+  status: number,
+  body: string,
+  action = "La recherche web Firecrawl",
+): string {
   if (status === 401 || status === 403) {
     return "Firecrawl a refusé la clé API. Vérifiez la clé configurée côté serveur.";
   }
@@ -115,7 +119,72 @@ function providerErrorMessage(status: number, body: string): string {
     detail = body;
   }
   detail = detail.replace(/\s+/g, " ").trim().slice(0, 200);
-  return `La recherche web Firecrawl a échoué (HTTP ${status})${detail ? " : " + detail : "."}`;
+  return `${action} a échoué (HTTP ${status})${detail ? " : " + detail : "."}`;
+}
+
+/**
+ * Lit une page web via Firecrawl (rendu JavaScript inclus) et renvoie son
+ * contenu en Markdown. Utilisé pour les sites vitrines dynamiques dont le
+ * HTML statique ne contient presque aucun texte.
+ */
+export async function firecrawlScrape(
+  url: string,
+  options: { timeoutMs?: number } = {},
+): Promise<string> {
+  const apiKey = getApiKey();
+  if (!apiKey) {
+    throw new FirecrawlError(
+      "La lecture de pages web n'est pas configurée : ajoutez la clé FIRECRAWL_API_KEY côté serveur.",
+    );
+  }
+  const baseUrl = trimSlash((process.env.FIRECRAWL_BASE_URL ?? "").trim() || DEFAULT_BASE_URL);
+  const timeoutMs = options.timeoutMs ?? 45_000;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    let response: Response;
+    try {
+      response = await fetch(`${baseUrl}/scrape`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          url,
+          formats: ["markdown"],
+          onlyMainContent: true,
+          waitFor: 2_500,
+          timeout: Math.max(timeoutMs - 5_000, 5_000),
+        }),
+        signal: controller.signal,
+        cache: "no-store",
+      });
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new FirecrawlError("La lecture de la page a dépassé le temps imparti. Réessayez.");
+      }
+      throw new FirecrawlError("Impossible de joindre Firecrawl pour le moment. Réessayez.");
+    }
+
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      throw new FirecrawlError(
+        providerErrorMessage(response.status, text, "La lecture de la page par Firecrawl"),
+      );
+    }
+    const payload = (await response.json().catch(() => null)) as
+      | { data?: { markdown?: unknown } }
+      | null;
+    const markdown = payload?.data?.markdown;
+    if (typeof markdown !== "string" || !markdown.trim()) {
+      throw new FirecrawlError("Firecrawl n'a renvoyé aucun contenu exploitable pour cette page.");
+    }
+    return markdown;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Recherche web Firecrawl avec contenu Markdown des pages (v2 /search). */
