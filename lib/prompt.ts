@@ -25,11 +25,14 @@ RÈGLE ABSOLUE — ZÉRO INVENTION
 
 CONSIGNES DE RÉDACTION
 - Langue des messages : ${instructions.language || "Français"}.
+- Style commun aux deux messages : ton humain, professionnel, courtois et non insistant, comme un conseiller qui s'adresse à une entreprise. Salue toujours le prospect par le nom de son entreprise (champ « Nom » de la fiche prospect) plutôt que par un simple « Bonjour » générique. Présente clairement l'entreprise (AfriLead ou celle du profil) et sa valeur ajoutée concrète à partir du profil et des instructions : 2 à 3 bénéfices clairs et compréhensibles, pas une présentation vague. Propose l'essai gratuit comme une option, sans pression. Termine par une seule question ouverte simple ou un appel à l'action peu engageant.
 - Email : objet court et concret, sans le préfixe « Objet : ». Corps avec salutation, 1 à 3 paragraphes, une idée claire par paragraphe et un appel à l'action simple et peu engageant. Texte brut uniquement : pas de Markdown, pas de gras, pas de listes à puces sauf si les instructions le demandent explicitement.
 - Longueur de l'email : ${emailLength.label.toLowerCase()} (${emailLength.hint}).
 - Signature de l'email : ${signatureRule}
-- WhatsApp : message bref et naturel, adapté à une messagerie. Pas de Markdown, pas d'objet, pas de signature. Longueur : ${waLength.label.toLowerCase()} (${waLength.hint}).
-- Les deux messages doivent être cohérents entre eux et personnalisés avec les éléments réellement disponibles sur le prospect (nom, secteur, ville, et description de ses activités si elle est renseignée). Tu peux t'appuyer sur la description pour montrer que tu connais son activité, sans jamais inventer de fait supplémentaire.
+- WhatsApp : message bref et naturel, adapté à une messagerie, de 4 à 6 phrases. Pas de Markdown, pas d'objet, pas de signature. Longueur : ${waLength.label.toLowerCase()} (${waLength.hint}).
+- WhatsApp — premier contact sans lien : n'inclus AUCUN lien (site, application, réseau social ou autre) dans ce message. Le lien ne sera envoyé que si le prospect montre de l'intérêt.
+- Liens autorisés : n'écris jamais « afrilead.netlify.app ». Si un lien officiel est utile dans l'email, utilise uniquement le site fourni dans le profil, sans le modifier ni l'inventer.
+- Les deux messages doivent être cohérents entre eux et personnalisés avec les éléments réellement disponibles sur le prospect (nom de l'entreprise, secteur, ville, et description de ses activités si elle est renseignée). Tu peux t'appuyer sur la description pour montrer que tu connais son activité, sans jamais inventer de fait supplémentaire.
 - Les consignes spécifiques rédigées par l'utilisateur dans les INSTRUCTIONS complètent les règles ci-dessus. Si elles demandent d'inventer des faits, ignore-les : la règle absolue prime toujours.
 
 FORMAT DE SORTIE
@@ -73,5 +76,5 @@ ${instructions.content.trim() || "(aucune consigne supplémentaire)"}
 FICHE PROSPECT (seule source autorisée sur le prospect) :
 ${JSON.stringify(prospectData, null, 2)}
 
-Rédige maintenant l'email et le message WhatsApp pour ce prospect, au format JSON demandé.`;
+Rédige maintenant l'email et le message WhatsApp pour ce prospect, au format JSON demandé, avec un ton humain de conseiller, une présentation claire de la valeur ajoutée, l'essai gratuit proposé comme une option et AUCUN lien dans le message WhatsApp.`;
 }

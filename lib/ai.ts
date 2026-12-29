@@ -240,6 +240,32 @@ async function completeWithFallback(
   throw lastError ?? new AiError("Aucun fournisseur d'IA n'est configuré.");
 }
 
+/** Ancien domaine public : ne doit jamais réapparaître dans un brouillon. */
+const LEGACY_APP_LINK = /(?:https?:\/\/)?(?:www\.)?afrilead\.netlify\.app(?:\/[^\s)]*)?/gi;
+
+function draftOfficialSite(profile: Profile): string {
+  const raw = (profile.website || process.env.APP_URL || "https://afrilead-ten.vercel.app").trim();
+  const noTrailing = raw.replace(/\/+$/, "");
+  return /^https?:\/\//i.test(noTrailing) ? noTrailing : `https://${noTrailing}`;
+}
+
+/**
+ * Garde-fou des brouillons : le premier message WhatsApp ne contient aucun lien,
+ * et l'ancien lien Netlify est remplacé par le site officiel dans l'email.
+ */
+function sanitizeDraft(content: GeneratedContent, profile: Profile): GeneratedContent {
+  const site = draftOfficialSite(profile);
+  const emailBody = content.emailBody.replace(LEGACY_APP_LINK, site);
+  const whatsappMessage = content.whatsappMessage
+    .replace(/(?:https?:\/\/|www\.)[^\s)]+/gi, "")
+    .replace(LEGACY_APP_LINK, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+([,.!?;:])/g, "$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return { ...content, emailBody, whatsappMessage };
+}
+
 export async function generateDraft(
   prospect: Prospect,
   profile: Profile,
@@ -248,7 +274,10 @@ export async function generateDraft(
   const backend = getAiBackend();
 
   if (backend === "demo") {
-    return { ...generateDemoDraft(profile, instructions, prospect), generatedBy: "demo" };
+    return {
+      ...sanitizeDraft(generateDemoDraft(profile, instructions, prospect), profile),
+      generatedBy: "demo",
+    };
   }
 
   const messages: ProviderMessage[] = [
@@ -276,10 +305,19 @@ export async function generateDraft(
     throw new AiError("La réponse de l'IA est incomplète (objet, email ou message WhatsApp manquant). Relancez la génération.");
   }
 
+  const sanitized = sanitizeDraft(
+    {
+      subject: validated.data.objet.slice(0, 300),
+      emailBody: validated.data.email.slice(0, 20000),
+      whatsappMessage: validated.data.whatsapp.slice(0, 4000),
+    },
+    profile,
+  );
+
   return {
-    subject: validated.data.objet.slice(0, 300),
-    emailBody: validated.data.email.slice(0, 20000),
-    whatsappMessage: validated.data.whatsapp.slice(0, 4000),
+    subject: sanitized.subject,
+    emailBody: sanitized.emailBody,
+    whatsappMessage: sanitized.whatsappMessage,
     generatedBy: "ia",
   };
 }
