@@ -36,7 +36,7 @@ export async function POST(request: Request) {
   try {
     const expected = getEvolutionWebhookSecret();
     if (!expected) {
-      return jsonError("Webhook Evolution API non configuré côté serveur.", 503);
+      return jsonError("Webhook WhatsApp non configuré côté serveur.", 503);
     }
     const url = new URL(request.url);
     const provided =

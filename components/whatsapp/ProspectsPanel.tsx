@@ -72,7 +72,7 @@ export default function ProspectsPanel({
   if (!status.configured) {
     blockers.push(
       status.provider === "evolution"
-        ? "La connexion Evolution API n'est pas configurée côté serveur (EVOLUTION_API_URL, EVOLUTION_API_KEY)."
+        ? "Le service WhatsApp n'est pas configuré côté serveur. Contactez l'administrateur."
         : "Ajoutez WACONNECT_API_KEY dans .env.local puis redémarrez l'application.",
     );
   }

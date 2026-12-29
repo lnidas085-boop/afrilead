@@ -190,7 +190,7 @@ export async function getWhatsAppStatus(
         if (!settings.sessionId) {
           probeResult = {
             ok: true,
-            message: `Connexion Evolution API OK (${api.instances} instance(s) sur le serveur). Créez votre instance WhatsApp pour associer votre numéro.`,
+            message: `Connexion WhatsApp OK (${api.instances} session(s) sur le serveur). Créez votre session WhatsApp pour associer votre numéro.`,
           };
         } else {
           const live = await getEvolutionConnectionState(settings.sessionId);
@@ -207,14 +207,14 @@ export async function getWhatsAppStatus(
           }
           probeResult =
             live.status === "CONNECTED"
-              ? { ok: true, message: "Connexion Evolution API OK : la session WhatsApp est connectée." }
+              ? { ok: true, message: "Connexion WhatsApp OK : la session WhatsApp est connectée." }
               : {
                   ok: false,
-                  message: `Evolution API répond, mais la session WhatsApp n'est pas connectée (état : ${live.status}).`,
+                  message: `Le service WhatsApp répond, mais la session WhatsApp n'est pas connectée (état : ${live.status}).`,
                 };
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Erreur Evolution API inconnue.";
+        const message = error instanceof Error ? error.message : "Erreur de connexion WhatsApp inconnue.";
         if (settings.sessionId && error instanceof WhatsAppError && (error.status === 401 || error.status === 403)) {
           await updateWhatsAppSessionState(userId, "evolution", { state: "ERROR", error: message });
         }
@@ -330,7 +330,7 @@ export async function createWhatsAppSession(
     if (!isEvolutionConfigured()) throw new WhatsAppServiceError(EVOLUTION_CONFIG_MESSAGE);
     if (settings.sessionId) {
       throw new WhatsAppServiceError(
-        "Une instance Evolution est déjà enregistrée pour ce compte. Utilisez « Se connecter / Afficher le QR code ».",
+        "Une session WhatsApp est déjà enregistrée pour ce compte. Utilisez « Se connecter / Afficher le QR code ».",
       );
     }
     const instanceName = evolutionInstanceNameForUser(userId);
@@ -349,7 +349,7 @@ export async function createWhatsAppSession(
         mapWaaError(error);
       }
     }
-    if (!instance) throw new WhatsAppServiceError("Evolution API n'a pas créé d'instance WhatsApp.", 502);
+    if (!instance) throw new WhatsAppServiceError("Impossible de créer la session WhatsApp. Réessayez.", 502);
     const initialState =
       instance.status === "CONNECTED"
         ? "CONNECTED"
@@ -457,7 +457,7 @@ export async function useExistingWhatsAppSession(
   const { settings, provider } = await getWhatsAppSettingsContext(userId);
   if (provider !== "waaconnect") {
     throw new WhatsAppServiceError(
-      "Evolution API crée automatiquement une instance dédiée : aucune session existante à rattacher.",
+      "Une session WhatsApp dédiée est créée automatiquement : aucune session existante à rattacher.",
     );
   }
   if (!isWaaConnectConfigured()) {
@@ -714,7 +714,7 @@ export async function requestWhatsAppPairingCode(
       await setEvolutionWebhook(settings.sessionId).catch(() => {});
       const result = await requestEvolutionPairingCode(settings.sessionId, normalized);
       if (!result.pairingCode) {
-        throw new WhatsAppServiceError("Evolution API n'a pas renvoyé de code de pairing.", 502);
+        throw new WhatsAppServiceError("Aucun code de pairing n'a été généré. Réessayez.", 502);
       }
       await updateWhatsAppSessionState(userId, "evolution", {
         state: result.status === "UNKNOWN" ? "CONNECTING" : result.status,

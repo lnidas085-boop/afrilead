@@ -412,7 +412,7 @@ export type WhatsAppProvider = (typeof WHATSAPP_PROVIDERS)[number];
 
 export const WHATSAPP_PROVIDER_LABELS: Record<WhatsAppProvider, string> = {
   waaconnect: "WaaConnect",
-  evolution: "Evolution API",
+  evolution: "WhatsApp",
 };
 
 export type WhatsAppSettings = {

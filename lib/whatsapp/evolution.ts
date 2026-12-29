@@ -8,7 +8,7 @@ import { WhatsAppError, type WaaIncomingMessage } from "./client";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 export const EVOLUTION_CONFIG_MESSAGE =
-  "Evolution API n'est pas configuré : renseignez EVOLUTION_API_URL, EVOLUTION_API_KEY et EVOLUTION_WEBHOOK_SECRET côté serveur.";
+  "Le service WhatsApp n'est pas configuré côté serveur. Contactez l'administrateur.";
 
 export function getEvolutionApiUrl(): string {
   return (process.env.EVOLUTION_API_URL ?? "").trim().replace(/\/+$/, "");
@@ -99,24 +99,24 @@ function errorDetail(raw: string): string {
 
 function httpMessage(status: number, detail: string): string {
   if (status === 401) {
-    return "Clé API Evolution manquante ou invalide. Vérifiez EVOLUTION_API_KEY côté serveur.";
+    return "Le service WhatsApp a refusé la connexion (accès non autorisé). Contactez l'administrateur.";
   }
   if (status === 403) {
-    return `Evolution API a refusé la requête (accès ou instance non autorisée)${detail ? " : " + detail : "."}`;
+    return `Le service WhatsApp a refusé la requête${detail ? " : " + detail : "."}`;
   }
   if (status === 404) {
-    return "Instance ou ressource Evolution API introuvable. Recréez la session si nécessaire.";
+    return "Session WhatsApp introuvable. Recréez la session si nécessaire.";
   }
   if (status === 409) {
-    return `Une instance Evolution portant ce nom existe déjà${detail ? " : " + detail : "."}`;
+    return `Une session WhatsApp existe déjà${detail ? " : " + detail : "."}`;
   }
   if (status === 429) {
-    return "Evolution API limite temporairement les requêtes. Nouvelle tentative dans quelques instants.";
+    return "Le service WhatsApp limite temporairement les requêtes. Réessayez dans quelques instants.";
   }
   if (status >= 500) {
-    return "Evolution API rencontre une erreur temporaire. Réessayez dans quelques instants.";
+    return "Le service WhatsApp rencontre une erreur temporaire. Réessayez dans quelques instants.";
   }
-  return `Evolution API a refusé la requête (HTTP ${status})${detail ? " : " + detail : "."}`;
+  return `Le service WhatsApp a refusé la requête (HTTP ${status})${detail ? " : " + detail : "."}`;
 }
 
 async function evoRequest<T>(
@@ -145,10 +145,10 @@ async function evoRequest<T>(
     const name = (error as { name?: string })?.name;
     if (name === "TimeoutError" || name === "AbortError") {
       throw new WhatsAppError(
-        `Evolution API n'a pas répondu à temps (${Math.round(timeoutMs / 1000)} secondes). Réessayez.`,
+        `Le service WhatsApp n'a pas répondu à temps (${Math.round(timeoutMs / 1000)} secondes). Réessayez.`,
       );
     }
-    throw new WhatsAppError("Impossible de joindre Evolution API. Vérifiez EVOLUTION_API_URL.");
+    throw new WhatsAppError("Impossible de joindre le service WhatsApp. Réessayez dans quelques instants.");
   }
 
   let raw = "";
@@ -165,7 +165,7 @@ async function evoRequest<T>(
   try {
     return JSON.parse(raw) as T;
   } catch {
-    throw new WhatsAppError("La réponse d'Evolution API est illisible.");
+    throw new WhatsAppError("La réponse du service WhatsApp est illisible.");
   }
 }
 

@@ -266,7 +266,7 @@ export default function WhatsAppClient() {
         eyebrow="Agent WhatsApp autonome"
         title="WhatsApp IA"
         stackUntilXl
-        description="Vous sélectionnez les prospects, l'agent engage la conversation à partir de votre profil — sans rien inventer —, argumente, détecte les leads chauds et vous alerte. Aucune prise de rendez-vous n'est possible sans autorisation explicite. Le traitement des messages dépend du fournisseur actif (webhook et tâches planifiées pour Evolution API, moteur local pour WaaConnect)."
+        description="Vous sélectionnez les prospects, l'agent engage la conversation à partir de votre profil — sans rien inventer —, argumente, détecte les leads chauds et vous alerte. Aucune prise de rendez-vous n'est possible sans autorisation explicite. Le traitement des messages est automatique en arrière-plan."
         actions={
           <>
             <button

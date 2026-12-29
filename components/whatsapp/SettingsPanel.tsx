@@ -317,27 +317,24 @@ export default function SettingsPanel({
         <SectionHeading
           id="wa-session-title"
           icon={Smartphone}
-          title={`Session WhatsApp (${providerLabel})`}
-          description={
-            isEvolution
-              ? "Créez une instance dédiée à votre compte puis connectez-la par QR code ou code de pairing depuis WhatsApp (Appareils connectés). Le numéro de l'agent doit être différent de votre numéro personnel de responsable."
-              : "Créez une session dédiée puis scannez le QR code depuis WhatsApp (Appareils connectés). Le numéro de l'agent doit être différent de votre numéro personnel de responsable."
-          }
+          title={isEvolution ? "Session WhatsApp" : `Session WhatsApp (${providerLabel})`}
+          description="Créez une session dédiée puis connectez-la par QR code ou code de pairing depuis WhatsApp (Appareils connectés). Le numéro de l'agent doit être différent de votre numéro personnel."
           action={
             <Badge tone={session ? SESSION_TONES[session.status] : "slate"}>{sessionBadge}</Badge>
           }
         />
 
+        <Alert tone="warning" title="Utilisez un numéro WhatsApp dédié à l'agent" className="mt-4" icon={Smartphone}>
+          Ne connectez jamais ici le même numéro que celui utilisé sur WhatsApp Web ou WhatsApp Desktop sur votre
+          ordinateur. WhatsApp ne garde qu&apos;une seule session de type WhatsApp Web active à la fois : l&apos;agent
+          ou votre WhatsApp Web PC serait déconnecté automatiquement. Utilisez un numéro dédié à AfriLead et ne
+          l&apos;ouvrez pas sur WhatsApp Web pendant que l&apos;agent fonctionne.
+        </Alert>
+
         {!status.configured ? (
           <Alert tone="warning" title={`${providerLabel} n'est pas configuré`} className="mt-4" icon={KeyRound}>
             {isEvolution ? (
-              <>
-                Renseignez{" "}
-                <code className="rounded bg-white/70 px-1.5 py-0.5 text-xs">EVOLUTION_API_URL</code>,{" "}
-                <code className="rounded bg-white/70 px-1.5 py-0.5 text-xs">EVOLUTION_API_KEY</code> et{" "}
-                <code className="rounded bg-white/70 px-1.5 py-0.5 text-xs">EVOLUTION_WEBHOOK_SECRET</code>{" "}
-                côté serveur (.env.local et Netlify), puis redémarrez l&apos;application.
-              </>
+              <>Le service WhatsApp n&apos;est pas configuré côté serveur. Contactez l&apos;administrateur.</>
             ) : (
               <>
                 Ajoutez{" "}
@@ -356,18 +353,16 @@ export default function SettingsPanel({
                 <QrCode className="h-4 w-4" aria-hidden="true" />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-slate-900">
-                  {isEvolution ? "Aucune instance enregistrée" : "Aucune session enregistrée"}
-                </p>
+                <p className="text-sm font-semibold text-slate-900">Aucune session enregistrée</p>
                 <p className="mt-1 text-xs leading-relaxed text-slate-600">
                   {isEvolution
-                    ? "L'instance dédiée relie l'agent à un numéro WhatsApp via Evolution API. Elle est créée automatiquement pour votre compte, puis vous scannez le QR code affiché (ou utilisez un code de pairing) pour connecter le numéro."
+                    ? "Cette session relie l'agent à un numéro WhatsApp. Elle est créée automatiquement pour votre compte, puis vous scannez le QR code affiché (ou utilisez un code de pairing) pour connecter le numéro."
                     : "La session relie l'agent à un numéro WhatsApp via WaaConnect. Elle est créée dans votre compte WaaConnect, puis vous scannez le QR code affiché pour connecter le numéro."}
                 </p>
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
                   <div className="min-w-0 flex-1">
                     <Field
-                      label={isEvolution ? "Nom de l'instance" : "Nom de la session"}
+                      label="Nom de la session"
                       htmlFor="wa-session-name"
                     >
                       <input
@@ -388,7 +383,7 @@ export default function SettingsPanel({
                     className={btnPrimary}
                   >
                     {sessionBusy ? <Spinner /> : <QrCode className="h-4 w-4" aria-hidden="true" />}
-                    {isEvolution ? "Créer l'instance WhatsApp" : "Créer la session"}
+                    {isEvolution ? "Créer la session WhatsApp" : "Créer la session"}
                   </button>
                 </div>
                 {sessionError ? (
@@ -546,7 +541,7 @@ export default function SettingsPanel({
                     </p>
                     <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
                       {isEvolution
-                        ? "Evolution API permet de générer un code de pairing à saisir dans WhatsApp à la place du scan."
+                        ? "Générez un code de pairing à saisir dans WhatsApp à la place du scan."
                         : "WaaConnect peut générer un code à 8 caractères à saisir dans WhatsApp à la place du scan."}{" "}
                       Utilisez le numéro du téléphone dédié à l&apos;agent (format international recommandé).
                     </p>
@@ -989,7 +984,7 @@ export default function SettingsPanel({
           if (!deletingSession) setConfirmDelete(false);
         }}
         title="Supprimer la session WhatsApp ?"
-        subtitle={`La session sera supprimée définitivement dans ${providerLabel} et l'application sera détachée.`}
+        subtitle="La session sera supprimée définitivement et l'application sera détachée."
         maxWidth="max-w-md"
         footer={
           <div className="flex flex-wrap justify-end gap-2">
@@ -1014,7 +1009,7 @@ export default function SettingsPanel({
         }
       >
         <p className="text-sm leading-relaxed text-slate-600">
-          Le numéro WhatsApp sera déconnecté de {providerLabel}. Vous pourrez ensuite créer une nouvelle
+          Le numéro WhatsApp sera déconnecté. Vous pourrez ensuite créer une nouvelle
           session{isEvolution ? "" : " (ou rattacher une autre session existante)"} et scanner un nouveau QR
           code. L&apos;historique des conversations est conservé.
         </p>
