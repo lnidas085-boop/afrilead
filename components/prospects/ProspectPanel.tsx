@@ -30,7 +30,13 @@ import { Stars, StatusBadge } from "./StatusBadge";
 import { Field } from "../Field";
 import { Alert, Skeleton, cx } from "@/components/ui";
 import { formatDateTime, formatDate } from "@/lib/format";
-import { MAILTO_SAFE_LENGTH, buildMailto, buildWhatsAppLink, isValidEmail } from "@/lib/links";
+import {
+  MAILTO_SAFE_LENGTH,
+  buildGmailComposeUrl,
+  buildMailto,
+  buildWhatsAppLink,
+  isValidEmail,
+} from "@/lib/links";
 import {
   btnDanger,
   btnDangerSolid,
@@ -377,6 +383,7 @@ export default function ProspectPanel({
     : false;
 
   const mailtoHref = draft && prospect ? buildMailto(prospect.email, draft.subject, draft.emailBody) : "";
+  const gmailHref = draft && prospect ? buildGmailComposeUrl(prospect.email, draft.subject, draft.emailBody) : "";
   const emailUsable = Boolean(prospect && isValidEmail(prospect.email) && draft);
   const mailtoTooLong = mailtoHref.length > MAILTO_SAFE_LENGTH;
   const emailClipboard = draft ? `Objet : ${draft.subject}\n\n${draft.emailBody}` : "";
@@ -818,6 +825,12 @@ export default function ProspectPanel({
                               Ouvrir dans ma messagerie
                             </button>
                           )}
+                          {emailUsable ? (
+                            <a href={gmailHref} target="_blank" rel="noopener noreferrer" className={btnSecondary}>
+                              <Mail className="h-4 w-4" aria-hidden="true" />
+                              Ouvrir dans Gmail
+                            </a>
+                          ) : null}
                           <button
                             type="button"
                             onClick={() => void copyText(emailClipboard, "email")}
@@ -831,6 +844,12 @@ export default function ProspectPanel({
                             {copied === "email" ? "Email copié ✓" : "Copier l'email"}
                           </button>
                         </div>
+                        {emailUsable && !mailtoTooLong ? (
+                          <p className="text-xs text-slate-500">
+                            Si « Ouvrir dans ma messagerie » ne réagit pas, votre ordinateur n&apos;a pas de messagerie
+                            par défaut configurée : utilisez « Ouvrir dans Gmail » ou copiez l&apos;email.
+                          </p>
+                        ) : null}
                         {!prospect.email ? (
                           <p className="text-xs text-amber-700">
                             Aucune adresse email renseignée : ajoutez-en une via « Modifier » pour ouvrir le message
