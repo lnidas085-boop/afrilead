@@ -294,6 +294,13 @@ export default function TendersClient() {
         className="print:hidden"
       />
 
+      <Alert tone="info" title="Comment trouver un appel d'offres ?" className="print:hidden">
+        Un appel d&apos;offres est une opportunité de contrat lancée par une organisation. Choisissez la source
+        (<strong>Cameroun</strong> ou <strong>Afrique</strong> via J360, <strong>France</strong> via BOAMP, ou réseaux
+        publics), indiquez un domaine et une ville, puis cliquez sur <strong>Rechercher</strong>. Les résultats
+        proviennent uniquement de la source choisie.
+      </Alert>
+
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_25rem] xl:items-start 2xl:grid-cols-[minmax(0,1fr)_27rem] print:block">
         {/* Colonne principale : recherche + résultats */}
         <div className="min-w-0 space-y-6 print:space-y-0">

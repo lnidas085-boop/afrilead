@@ -399,8 +399,8 @@ export default function ProspectsClient() {
       <PageHeader
         icon={Users}
         eyebrow="Prospection"
-        title="Prospects"
-        description="Gérez votre liste, importez vos contacts en CSV et laissez l'IA rédiger un email et un message WhatsApp pour chaque prospect — sans rien inventer."
+        title="Prospects (clients potentiels)"
+        description="Un prospect est un client potentiel : une entreprise ou une personne que vous pourriez contacter, pas encore un client. Gérez votre liste, importez vos contacts en CSV et laissez l'IA rédiger un email et un message WhatsApp pour chacun — sans rien inventer."
         actions={
           <>
             <ExportMenu
@@ -426,6 +426,12 @@ export default function ProspectsClient() {
         }
       />
 
+      <Alert tone="info" title="Comment ça marche ?">
+        Un prospect est un <strong>client potentiel</strong> (pas encore un client). Ajoutez vos contacts ici
+        manuellement ou via un CSV, ou trouvez-en avec <strong>Recherche</strong> et <strong>Appels d&apos;offres</strong>.
+        Ouvrez ensuite une fiche pour générer un email et un message WhatsApp personnalisés.
+      </Alert>
+
       {/* Statut de l'IA */}
       {aiStatus ? (
         aiConfigured ? (
@@ -442,7 +448,7 @@ export default function ProspectsClient() {
           <Alert tone="warning" icon={TriangleAlert} title="Mode démo actif : aucun fournisseur IA n'est disponible.">
             Les brouillons sont générés à partir d&apos;un gabarit construit avec votre profil, sans intelligence
             artificielle. Pour activer la rédaction par IA, configurez <Code>FREEMODEL_API_KEY</Code> ou{" "}
-            <Code>ARENA_API_KEY</Code> côté serveur (Netlify), puis redéployez l&apos;application.
+            <Code>ARENA_API_KEY</Code> côté serveur (Vercel), puis redéployez l&apos;application.
           </Alert>
         )
       ) : null}

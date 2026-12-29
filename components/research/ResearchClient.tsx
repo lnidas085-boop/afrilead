@@ -758,8 +758,8 @@ export default function ResearchClient() {
         icon={Search}
         eyebrow="Agent de recherche · Apify"
         stackUntilXl
-        title="Recherche de prospects"
-        description="Décrivez votre cible à l'agent : il précise le brief avec vous, interroge Google Maps, le Web, Facebook et LinkedIn via Apify, puis qualifie et dédoublonne les candidats. Vous choisissez ensuite manuellement ceux à importer."
+        title="Recherche de clients potentiels (prospects)"
+        description="Décrivez votre cible à l'agent : il précise le brief avec vous, interroge Google Maps, le Web, Facebook et LinkedIn via Apify, puis qualifie et dédoublonne les candidats. Un prospect est un client potentiel : vous choisissez ensuite manuellement ceux à importer dans votre liste."
         actions={
           <>
             <span
@@ -802,6 +802,12 @@ export default function ResearchClient() {
           </>
         }
       />
+
+      <Alert tone="info" title="Comment trouver des clients potentiels ?">
+        Cliquez sur <strong>Nouvelle recherche</strong>, décrivez vos services, votre secteur et votre zone (par
+        exemple « entreprises de transport à Douala »). L&apos;agent propose des entreprises
+        correspondantes ; vous choisissez celles à ajouter à vos <strong>prospects</strong> pour les contacter.
+      </Alert>
 
       {statusError ? (
         <Alert tone="danger" title="Configuration Apify indisponible">
