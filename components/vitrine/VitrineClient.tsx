@@ -209,6 +209,10 @@ function OverviewTab({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [importUrl, setImportUrl] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setForm(settings);
@@ -248,6 +252,72 @@ function OverviewTab({
     await onReload();
   };
 
+  const importFromWebsite = async () => {
+    if (!importUrl.trim() || importing) return;
+    setImporting(true);
+    setImportError(null);
+    setImportNotice(null);
+    const result = await fetchJson<{ fields: Partial<typeof form> }>("/api/vitrine/import-website", {
+      method: "POST",
+      body: JSON.stringify({ url: importUrl.trim() }),
+    });
+    setImporting(false);
+    if (!result.ok || !result.data?.fields) {
+      setImportError(result.error ?? "Impossible de remplir depuis ce site web.");
+      return;
+    }
+    const fields = result.data.fields;
+    const keys = [
+      "companyName",
+      "activity",
+      "offer",
+      "valueProps",
+      "headline",
+      "description",
+      "hours",
+      "zone",
+      "contactEmail",
+      "contactPhone",
+      "whatsapp",
+    ] as const;
+    setForm((prev) => {
+      const next = { ...prev };
+      for (const key of keys) {
+        const value = fields[key];
+        if (typeof value === "string" && value.trim()) next[key] = value;
+      }
+      return next;
+    });
+    setImportNotice(
+      "Champs pré-remplis depuis le site web. Vérifiez-les puis cliquez sur Enregistrer pour les publier.",
+    );
+  };
+
+  const clearFields = () => {
+    const ok = window.confirm(
+      "Vider tous les champs d'information de la vitrine (nom, activité, offre, présentation, contacts…) ? Le lien de la vitrine et l'état de publication ne changent pas. Vous devrez cliquer sur Enregistrer pour confirmer.",
+    );
+    if (!ok) return;
+    setForm((prev) => ({
+      ...prev,
+      companyName: "",
+      activity: "",
+      offer: "",
+      valueProps: "",
+      headline: "",
+      description: "",
+      hours: "",
+      zone: "",
+      contactEmail: "",
+      contactPhone: "",
+      whatsapp: "",
+    }));
+    setImportError(null);
+    setImportNotice("Champs vidés. Cliquez sur Enregistrer pour confirmer.");
+    setSaved(false);
+    setError(null);
+  };
+
   const copyLink = async () => {
     if (!publicUrl) return;
     try {
@@ -266,6 +336,50 @@ function OverviewTab({
 
         {error ? <Alert tone="danger">{error}</Alert> : null}
         {saved ? <Alert tone="success">Modifications enregistrées.</Alert> : null}
+
+        <div className="rounded-2xl bg-slate-50 p-4 ring-1 ring-inset ring-slate-900/[0.06]">
+          <div className="flex items-start gap-2.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-brand-600 ring-1 ring-slate-200">
+              <Globe className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-slate-900">Remplir depuis un site web</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+                Pré-remplit les champs ci-dessous à partir du contenu public de votre site (1 crédit IA).
+                Rien n&apos;est enregistré avant votre validation.
+              </p>
+            </div>
+          </div>
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+            <input
+              className={inputBase}
+              type="url"
+              value={importUrl}
+              onChange={(event) => setImportUrl(event.target.value)}
+              placeholder="https://www.mon-entreprise.com"
+              aria-label="Adresse du site web à analyser"
+            />
+            <button
+              type="button"
+              className={cx(btnSecondary, "shrink-0")}
+              disabled={importing || !importUrl.trim()}
+              onClick={() => void importFromWebsite()}
+            >
+              {importing ? <Spinner /> : <Globe className="h-4 w-4" aria-hidden="true" />}
+              {importing ? "Analyse du site…" : "Remplir depuis le site"}
+            </button>
+          </div>
+          {importError ? (
+            <Alert tone="danger" className="mt-3">
+              {importError}
+            </Alert>
+          ) : null}
+          {importNotice ? (
+            <Alert tone="success" className="mt-3">
+              {importNotice}
+            </Alert>
+          ) : null}
+        </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block">
@@ -416,6 +530,16 @@ function OverviewTab({
           <button type="button" className={btnPrimary} disabled={saving} onClick={() => void save()}>
             {saving ? <Spinner /> : <Check className="h-4 w-4" />}
             Enregistrer
+          </button>
+          <button
+            type="button"
+            className={btnSecondary}
+            disabled={saving}
+            onClick={clearFields}
+            title="Vider les champs d'information de la vitrine"
+          >
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+            Vider les champs
           </button>
           {settings.published ? (
             <button
@@ -734,6 +858,7 @@ function DocumentsTab({ dashboard, onReload }: { dashboard: VitrineDashboard; on
   const [preview, setPreview] = useState<VitrineDocumentPreview | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<number | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const openPreview = async (id: number) => {
@@ -806,13 +931,22 @@ function DocumentsTab({ dashboard, onReload }: { dashboard: VitrineDashboard; on
   };
 
   const remove = async (id: number) => {
+    if (deletingId !== null) return;
     setError(null);
-    const result = await fetchJson(`/api/vitrine/documents/${id}`, { method: "DELETE" });
-    if (!result.ok) {
-      setError(result.error ?? "Suppression impossible.");
-      return;
+    setNotice(null);
+    setDeletingId(id);
+    try {
+      const result = await fetchJson(`/api/vitrine/documents/${id}`, { method: "DELETE" });
+      if (!result.ok) {
+        setError(result.error ?? "Suppression impossible.");
+        return;
+      }
+      if (preview?.document.id === id) setPreview(null);
+      setNotice("Document supprimé.");
+      await onReload();
+    } finally {
+      setDeletingId(null);
     }
-    await onReload();
   };
 
   return (
@@ -889,7 +1023,13 @@ function DocumentsTab({ dashboard, onReload }: { dashboard: VitrineDashboard; on
         ) : (
           <ul className="mt-4 divide-y divide-slate-100">
             {dashboard.documents.map((doc) => (
-              <li key={doc.id} className="flex items-start justify-between gap-4 py-3">
+              <li
+                key={doc.id}
+                className={cx(
+                  "flex items-start justify-between gap-4 py-3 transition-all duration-300",
+                  deletingId === doc.id && "translate-x-1 opacity-30",
+                )}
+              >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="truncate font-semibold text-slate-900">{doc.title}</p>
@@ -919,8 +1059,15 @@ function DocumentsTab({ dashboard, onReload }: { dashboard: VitrineDashboard; on
                     {previewLoadingId === doc.id ? <Spinner /> : <Eye className="h-3.5 w-3.5" />}
                     Aperçu
                   </button>
-                  <button type="button" className={cx(btnDanger, btnSmall)} onClick={() => void remove(doc.id)} aria-label="Supprimer le document">
-                    <Trash2 className="h-3.5 w-3.5" />
+                  <button
+                    type="button"
+                    className={cx(btnDanger, btnSmall)}
+                    onClick={() => void remove(doc.id)}
+                    disabled={deletingId !== null}
+                    aria-label="Supprimer le document"
+                    title="Supprimer le document"
+                  >
+                    {deletingId === doc.id ? <Spinner /> : <Trash2 className="h-3.5 w-3.5" />}
                   </button>
                 </div>
               </li>
