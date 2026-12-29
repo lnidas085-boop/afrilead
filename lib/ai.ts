@@ -260,7 +260,8 @@ function sanitizeDraft(content: GeneratedContent, profile: Profile): GeneratedCo
     .replace(/(?:https?:\/\/|www\.)[^\s)]+/gi, "")
     .replace(LEGACY_APP_LINK, "")
     .replace(/[ \t]{2,}/g, " ")
-    .replace(/[ \t]+([,.!?;:])/g, "$1")
+    .replace(/[ \t]+([,.])/g, "$1")
+    .replace(/\s*([?!;])/g, " $1")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
   return { ...content, emailBody, whatsappMessage };
