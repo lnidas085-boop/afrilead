@@ -51,6 +51,12 @@ export async function getWhatsAppUserEmail(userId: string): Promise<string> {
   return (rows[0]?.email ?? "").trim();
 }
 
+/** Vrai si l'utilisateur fait partie des administrateurs autorisés à utiliser l'agent WhatsApp. */
+export async function isWhatsAppAdminUser(userId: string): Promise<boolean> {
+  const email = await getWhatsAppUserEmail(userId);
+  return isWhatsAppAdminEmail(email);
+}
+
 export type WhatsAppAccessContext = {
   email: string;
   isAdmin: boolean;

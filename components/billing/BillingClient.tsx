@@ -220,16 +220,6 @@ function PlanCard({
             max
           </span>
         </li>
-        <li className="flex items-start gap-2">
-          {plan.whatsappEnabled ? (
-            <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" aria-hidden="true" />
-          ) : (
-            <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-300" aria-hidden="true" />
-          )}
-          <span className={plan.whatsappEnabled ? "" : "text-slate-400"}>
-            Agent WhatsApp IA {plan.whatsappEnabled ? "inclus" : "non inclus"}
-          </span>
-        </li>
       </ul>
 
       <button
@@ -511,7 +501,7 @@ export default function BillingClient() {
             </div>
             <p className="mt-1.5 text-sm text-slate-600">
               {billing.unlimited
-                ? "Votre compte bénéficie d'un accès illimité : aucune expiration, aucun plafond et aucun décompte de crédits, sur l'ensemble de l'application (prospection, IA, recherches, appels d'offres et WhatsApp)."
+                ? "Votre compte bénéficie d'un accès illimité : aucune expiration, aucun plafond et aucun décompte de crédits, sur l'ensemble de l'application (prospection, IA, recherches et appels d'offres)."
                 : s.active
                   ? s.isTrial
                     ? `Essai Découverte jusqu'au ${formatDate(s.trialEndsAt ?? s.periodEnd)}.`
@@ -528,7 +518,7 @@ export default function BillingClient() {
             <div className="rounded-xl bg-emerald-50 px-4 py-3 text-xs text-emerald-800 ring-1 ring-inset ring-emerald-200">
               <p className="font-semibold">Aucun plafond</p>
               <p className="mt-1">Compteurs désactivés pour ce compte.</p>
-              <p className="mt-1 text-[11px] text-emerald-700">Prospects, crédits IA, recherches et WhatsApp illimités.</p>
+              <p className="mt-1 text-[11px] text-emerald-700">Prospects, crédits IA et recherches illimités.</p>
             </div>
           ) : (
             <div className="rounded-xl bg-slate-50 px-4 py-3 text-xs text-slate-600 ring-1 ring-inset ring-slate-200">
@@ -543,7 +533,7 @@ export default function BillingClient() {
 
         {billing.unlimited ? (
           <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-slate-100 pt-5 text-sm text-slate-600">
-            {["Prospects illimités", "Crédits IA illimités", "Brouillons & enrichissements illimités", "Recherches Apify & J360 illimitées", "Agent WhatsApp IA illimité"].map((item) => (
+            {["Prospects illimités", "Crédits IA illimités", "Brouillons & enrichissements illimités", "Recherches Apify & J360 illimitées"].map((item) => (
               <span key={item} className="inline-flex items-center gap-1.5 font-medium text-emerald-800">
                 <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />
                 {item}

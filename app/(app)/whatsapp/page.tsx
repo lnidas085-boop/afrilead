@@ -17,7 +17,7 @@ export default async function WhatsAppPage() {
   try {
     await assertWhatsAppAccess(userId);
   } catch (error) {
-    if (error instanceof BillingError) redirect("/abonnement");
+    if (error instanceof BillingError) redirect("/");
     throw error;
   }
   return <WhatsAppClient />;

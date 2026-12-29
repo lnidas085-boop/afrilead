@@ -3,6 +3,7 @@ import { getPublicAiStatus } from "../ai";
 import { normalizePhone, samePhoneNumber } from "../phone";
 import { getProfile, getProspect } from "../repo";
 import { trackServerEvent } from "../analytics/server";
+import { isWhatsAppAdminUser } from "./access";
 import type { Prospect, WhatsAppMessage, WhatsAppSettings, WhatsAppTemperature } from "../types";
 import {
   AgentAiError,
@@ -1083,6 +1084,8 @@ async function processDueJobs(userId: string, maxJobs = 5): Promise<void> {
 
 /** Un cycle complet pour un utilisateur (entrants WaaConnect + tâches en attente). */
 export async function runWhatsAppWorkerTickForUser(userId: string): Promise<void> {
+  // Agent WhatsApp temporairement réservé au compte administrateur.
+  if (!(await isWhatsAppAdminUser(userId))) return;
   const settings = await getWhatsAppSettings(userId);
   if (!settings.enabled || !settings.sessionId) return;
   const providerReady =
@@ -1105,6 +1108,7 @@ export async function runWhatsAppWorkerTick(): Promise<void> {
   const userIds = await listWhatsAppWorkerUserIds();
   for (const userId of userIds) {
     try {
+      if (!(await isWhatsAppAdminUser(userId))) continue;
       await runWhatsAppWorkerTickForUser(userId);
     } catch (error) {
       console.error(

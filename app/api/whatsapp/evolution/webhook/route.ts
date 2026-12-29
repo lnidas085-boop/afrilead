@@ -77,6 +77,9 @@ export async function POST(request: Request) {
 
       if (event.event !== "messages.upsert") continue;
       const ctx = await getWhatsAppAccessContext(userId, row.provider);
+      // Agent WhatsApp temporairement réservé au compte administrateur : les
+      // messages des autres comptes sont ignorés (données conservées).
+      if (!ctx.isAdmin) continue;
       // Si l'admin a sélectionné WaaConnect, les événements Evolution sont ignorés
       // pour ne pas envoyer de réponses via le mauvais fournisseur.
       if (ctx.provider !== "evolution") continue;

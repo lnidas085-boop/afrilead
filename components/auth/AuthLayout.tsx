@@ -10,8 +10,8 @@ const FEATURES = [
   },
   {
     icon: MessageCircle,
-    title: "Agent WhatsApp autonome",
-    description: "Il répond, qualifie vos leads chauds, vous alerte et propose des rendez-vous encadrés.",
+    title: "Messages prêts à envoyer",
+    description: "Emails et messages WhatsApp rédigés depuis votre profil, dans votre ton et sans rien inventer.",
   },
   {
     icon: FileSearch,
@@ -50,7 +50,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
             </h1>
             <p className="mt-4 max-w-lg text-[15px] leading-relaxed text-slate-400">
               AfriLead rédige vos emails et messages WhatsApp depuis votre propre profil, cherche vos leads
-              et pilote votre agent WhatsApp — sans jamais rien inventer.
+              et prépare vos messages — sans jamais rien inventer.
             </p>
 
             <ul className="mt-9 space-y-5">

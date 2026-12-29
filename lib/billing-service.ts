@@ -1,6 +1,6 @@
 import { query, nowIso } from "./db";
 import { BillingError, PLANS, isPlanSlug, type PlanLimits, type PlanSlug } from "./billing";
-import { isUnlimitedAccountEmail, isWhatsAppAdminEmail } from "./whatsapp/access";
+import { isUnlimitedAccountEmail, isWhatsAppAdminEmail, isWhatsAppAdminUser } from "./whatsapp/access";
 import { trackServerEvent } from "./analytics/server";
 
 /** Vrai si le compte (par e-mail) est un compte sans aucun plafond ni décompte. */
@@ -203,7 +203,8 @@ export async function getBillingSummary(userId: string): Promise<BillingSummary>
   const accountEmail = accountRows[0]?.email;
   const whatsappAdmin = isWhatsAppAdminEmail(accountEmail);
   const unlimited = isUnlimitedAccountEmail(accountEmail);
-  const whatsappAccess = unlimited || whatsappAdmin || (active && plan.whatsappEnabled);
+  // Agent WhatsApp temporairement réservé au compte administrateur, quel que soit l'abonnement.
+  const whatsappAccess = whatsappAdmin;
   const end = date(subscription.current_period_end);
   const periodDays = subscription.billing_period === "annual" ? 365 : plan.periodDays;
   // Plafonne pour absorber un léger décalage d'horloge entre la base et le serveur.
@@ -373,37 +374,14 @@ export async function assertJ360SearchAllowed(userId: string, page: number): Pro
   return null;
 }
 
-/** WhatsApp IA réservé aux offres qui l'incluent, avec accès illimité pour les administrateurs. */
+/** Agent WhatsApp temporairement réservé au compte administrateur. */
 export async function assertWhatsAppAccess(userId: string): Promise<void> {
-  const accountRows = await query<{ email: string | null }>(
-    "SELECT email FROM app_users WHERE id = $1 LIMIT 1",
-    [userId],
+  if (await isWhatsAppAdminUser(userId)) return;
+  throw new BillingError(
+    "L'agent WhatsApp n'est pas disponible publiquement pour le moment.",
+    403,
+    "feature_locked",
   );
-  const email = (accountRows[0]?.email ?? "").trim().toLowerCase();
-  if (isWhatsAppAdminEmail(email) || isUnlimitedAccountEmail(email)) {
-    // Accès administrateur / compte illimité : sans condition d'abonnement ni liste blanche.
-    return;
-  }
-  const subscription = await assertActiveSubscription(userId);
-  const plan = planOf(subscription);
-  if (!plan.whatsappEnabled) {
-    throw new BillingError(
-      "L'agent WhatsApp IA n'est pas disponible sur votre offre. Il est inclus à partir de l'offre Pro.",
-      403,
-      "feature_locked",
-    );
-  }
-  const allowlist = (process.env.WHATSAPP_ALLOWED_EMAILS ?? "")
-    .split(",")
-    .map((value) => value.trim().toLowerCase())
-    .filter(Boolean);
-  if (allowlist.length > 0 && !allowlist.includes(email)) {
-    throw new BillingError(
-      "L'agent WhatsApp IA est en accès restreint pour le moment.",
-      403,
-      "feature_locked",
-    );
-  }
 }
 
 export async function getUserContact(userId: string): Promise<{ email: string; firstName: string; lastName: string }> {

@@ -20,7 +20,7 @@ export default function SignInPage() {
             Bon retour sur AfriLead
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-400">
-            Connectez-vous pour retrouver vos prospects, vos conversations et votre agent WhatsApp.
+            Connectez-vous pour retrouver vos prospects, vos recherches et vos brouillons.
           </p>
         </div>
 

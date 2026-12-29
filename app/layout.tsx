@@ -8,7 +8,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "AfriLead — Prospection assistée par IA",
   description:
-    "Cockpit de prospection assistée par IA : profil d'entreprise, instructions IA, tableau de prospects, recherche de leads, WhatsApp IA, appels d'offres BOAMP et assistant conversationnel — sans rien inventer.",
+    "Cockpit de prospection assistée par IA : profil d'entreprise, instructions IA, tableau de prospects, recherche de leads, appels d'offres BOAMP et assistant conversationnel — sans rien inventer.",
 };
 
 export const viewport: Viewport = {

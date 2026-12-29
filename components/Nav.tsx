@@ -264,11 +264,7 @@ export default function Nav() {
       .then((data) => {
         if (cancelled || !data?.billing) return;
         setAnalyticsAdmin(data.analyticsAdmin === true);
-        setWhatsappAllowed(
-          typeof data.billing.whatsappAccess === "boolean"
-            ? data.billing.whatsappAccess
-            : Boolean(data.billing.subscription?.active && data.billing.limits?.whatsappEnabled),
-        );
+        setWhatsappAllowed(data.billing.whatsappAccess === true);
       })
       .catch(() => {});
     return () => {
