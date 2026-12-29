@@ -226,14 +226,14 @@ function OverviewTab({
     ? `https://wa.me/?text=${encodeURIComponent(shareText)}`
     : "";
 
-  const save = async (publishedOverride?: boolean) => {
+  const persist = async (targetForm: typeof form, publishedOverride?: boolean) => {
     setSaving(true);
     setError(null);
     setSaved(false);
     const payload = {
-      ...form,
-      slug: form.slug.trim(),
-      published: publishedOverride ?? form.published,
+      ...targetForm,
+      slug: targetForm.slug.trim(),
+      published: publishedOverride ?? targetForm.published,
     };
     const result = await fetchJson<{ settings: typeof settings }>("/api/vitrine/settings", {
       method: "PUT",
@@ -242,14 +242,19 @@ function OverviewTab({
     setSaving(false);
     if (!result.ok) {
       setError(result.error ?? "Enregistrement impossible.");
-      return;
+      return false;
     }
-    if (publishedOverride !== undefined && publishedOverride !== form.published) {
+    if (publishedOverride !== undefined && publishedOverride !== targetForm.published) {
       setForm((prev) => ({ ...prev, published: publishedOverride }));
     }
     setSaved(true);
     setTimeout(() => setSaved(false), 2200);
     await onReload();
+    return true;
+  };
+
+  const save = async (publishedOverride?: boolean) => {
+    await persist(form, publishedOverride);
   };
 
   const importFromWebsite = async () => {
@@ -293,13 +298,13 @@ function OverviewTab({
     );
   };
 
-  const clearFields = () => {
+  const clearFields = async () => {
     const ok = window.confirm(
-      "Vider tous les champs d'information de la vitrine (nom, activité, offre, présentation, contacts…) ? Le lien de la vitrine et l'état de publication ne changent pas. Vous devrez cliquer sur Enregistrer pour confirmer.",
+      "Vider et enregistrer immédiatement tous les champs d'information de la vitrine (nom, activité, offre, présentation, contacts…) ? Le lien de la vitrine, l'état de publication et l'option assistant ne changent pas.",
     );
     if (!ok) return;
-    setForm((prev) => ({
-      ...prev,
+    const cleared = {
+      ...form,
       companyName: "",
       activity: "",
       offer: "",
@@ -311,11 +316,11 @@ function OverviewTab({
       contactEmail: "",
       contactPhone: "",
       whatsapp: "",
-    }));
+    };
+    setForm(cleared);
     setImportError(null);
-    setImportNotice("Champs vidés. Cliquez sur Enregistrer pour confirmer.");
-    setSaved(false);
-    setError(null);
+    setImportNotice(null);
+    await persist(cleared);
   };
 
   const copyLink = async () => {
@@ -535,8 +540,8 @@ function OverviewTab({
             type="button"
             className={btnSecondary}
             disabled={saving}
-            onClick={clearFields}
-            title="Vider les champs d'information de la vitrine"
+            onClick={() => void clearFields()}
+            title="Vider et enregistrer les champs d'information de la vitrine"
           >
             <Trash2 className="h-4 w-4" aria-hidden="true" />
             Vider les champs
