@@ -148,22 +148,37 @@ const APP_LINK_KEYWORDS =
   /afrilead|essai|gratuit|tester|application|appli|d[ée]mo|d[ée]monstration|inscri|compte|lien/i;
 
 /**
- * Garantit que le lien cliquable de l'application figure dans les messages qui
- * présentent l'outil (premier message, essai gratuit, démo, inscription).
+ * Anciens domaines publics : s'ils réapparaissent (instructions, historique, IA),
+ * on les remplace systématiquement par le lien officiel courant.
  */
-// Anciens domaines publics : s'ils réapparaissent (instructions, historique, IA),
-// on les remplace systématiquement par le lien officiel courant.
 const LEGACY_APP_LINK = /(?:https?:\/\/)?(?:www\.)?afrilead\.netlify\.app(?:\/[^\s)]*)?/gi;
 
+/** Retire tout lien de l'application d'un message (utilisé pour le premier contact, sans lien). */
+function stripAppLinks(reply: string, url: string): string {
+  const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return reply
+    .replace(new RegExp(escaped + "/?", "gi"), "")
+    .replace(LEGACY_APP_LINK, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+([,.!?;:])/g, "$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * Premier contact : aucun lien n'est imposé (le prospect doit d'abord répondre).
+ * Messages suivants : le lien officiel est garanti/remplacé dans les messages qui présentent l'outil.
+ */
 function withOfficialAppLink(
   reply: string | null,
   url: string,
   kind: AgentJobKind,
 ): string | null {
   if (!reply) return reply;
+  if (kind === "initial") return stripAppLinks(reply, url);
   const sanitized = reply.replace(LEGACY_APP_LINK, url);
   if (sanitized.toLowerCase().includes(url.toLowerCase())) return sanitized;
-  if (kind !== "initial" && !APP_LINK_KEYWORDS.test(sanitized)) return sanitized;
+  if (!APP_LINK_KEYWORDS.test(sanitized)) return sanitized;
   const trimmed = sanitized.trim();
   const suffix = `\n\n${url}`;
   const maxBase = Math.max(200, 1800 - suffix.length);
@@ -237,7 +252,8 @@ Critères de température :
 - "cold" : réponse neutre, simple politesse, pas encore d'intérêt marqué.
 
 LIEN OFFICIEL DE L'APPLICATION (cliquable) : ${officialAppLink(profile)}
-- Lorsque tu présentes AfriLead, l'essai gratuit ou une démonstration, tu dois TOUJOURS inclure ce lien complet et exact (avec https://), pour qu'il soit cliquable dans WhatsApp.
+- Dans le PREMIER message de prise de contact, ne mets PAS le lien : salue l'entreprise, présente brièvement AfriLead et sa valeur ajoutée, puis propose l'essai gratuit comme une option.
+- Dans les messages suivants (réponse au prospect, essai gratuit, démonstration), lorsque tu parles de l'application, inclus ce lien complet et exact (avec https://), pour qu'il soit cliquable dans WhatsApp.
 - N'utilise, ne modifie et n'invente aucun autre lien.
 
 PROFIL_ENTREPRISE (seule source de vérité sur l'entreprise) :
@@ -258,7 +274,7 @@ ${settings.appointmentsEnabled ? slotsBlock(context.slots) : "(non applicable : 
 function buildUserPrompt(context: AgentContext): string {
   const intro =
     context.kind === "initial"
-      ? `Tâche : rédige le PREMIER message WhatsApp pour engager la conversation avec ce prospect, en te présentant brièvement et en mettant en avant les fonctionnalités clés et la valeur ajoutée concrète de l'outil (2 ou 3 fonctionnalités phares issues de PROFIL_ENTREPRISE et des INSTRUCTIONS, formulées de façon claire et bénéfique pour le prospect). Reste concis (3 à 5 phrases), pose une seule question simple pour engager, et n'invente aucune information. Termine par le lien officiel complet de l'application (avec https://) pour qu'il soit cliquable.`
+      ? `Tâche : rédige le PREMIER message WhatsApp pour engager la conversation avec ce prospect. Salue l'entreprise par son nom, présente-toi brièvement comme l'équipe/l'assistant d'AfriLead, puis présente l'outil en 2 ou 3 fonctionnalités phares issues de PROFIL_ENTREPRISE et des INSTRUCTIONS, formulées de façon claire et bénéfique pour le prospect. Propose l'essai gratuit comme une option, sans pression. Reste concis (4 à 6 phrases), pose une seule question ouverte simple pour engager, et n'invente aucune information. N'inclus AUCUN lien dans ce premier message.`
       : context.kind === "followup"
         ? `Tâche : le prospect n'a pas répondu. Rédige une RELANCE douce et utile (2 à 3 phrases maximum), sans culpabiliser ni répéter mot pour mot le message précédent. N'invente rien.`
         : `Tâche : rédige la PROCHAINE réponse WhatsApp au dernier message du prospect, en tenant compte du fil complet et des informations connues.`;
