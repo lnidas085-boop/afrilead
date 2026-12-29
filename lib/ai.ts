@@ -270,6 +270,7 @@ export async function generateDraft(
   prospect: Prospect,
   profile: Profile,
   instructions: Instructions,
+  customInstructions = "",
 ): Promise<GeneratedContent & { generatedBy: Draft["generatedBy"] }> {
   const backend = getAiBackend();
 
@@ -282,7 +283,7 @@ export async function generateDraft(
 
   const messages: ProviderMessage[] = [
     { role: "system", content: buildSystemPrompt(instructions) },
-    { role: "user", content: buildUserPrompt(profile, instructions, prospect) },
+    { role: "user", content: buildUserPrompt(profile, instructions, prospect, customInstructions) },
   ];
 
   const content = await completeWithFallback(messages, true, { timeoutMs: 120_000 });

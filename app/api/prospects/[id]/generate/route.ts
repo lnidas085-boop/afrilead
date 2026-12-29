@@ -3,18 +3,34 @@ import { AiError, generateDraft } from "@/lib/ai";
 import { requireUserId } from "@/lib/auth/current-user";
 import { consumeCounters, refundCounters } from "@/lib/billing-service";
 import { generateDemoDraft } from "@/lib/demo";
+import { MAX_DRAFT_INSTRUCTIONS_CHARS } from "@/lib/prompt";
 import { getInstructions, getProfile, getProspect, saveDraft } from "@/lib/repo";
 import { trackServerEvent } from "@/lib/analytics/server";
 
 type Context = { params: Promise<{ id: string }> };
 
-export async function POST(_request: Request, { params }: Context) {
+export async function POST(request: Request, { params }: Context) {
   try {
     const userId = await requireUserId();
     const id = parseId((await params).id);
     if (id === null) return jsonError("Identifiant invalide.");
     const prospect = await getProspect(userId, id);
     if (!prospect) return jsonError("Prospect introuvable.", 404);
+
+    let customInstructions = "";
+    const rawBody = await request.text();
+    if (rawBody.trim()) {
+      try {
+        const payload = JSON.parse(rawBody) as { instructions?: unknown };
+        if (typeof payload.instructions === "string") {
+          customInstructions = payload.instructions
+            .trim()
+            .slice(0, MAX_DRAFT_INSTRUCTIONS_CHARS);
+        }
+      } catch {
+        return jsonError("Requête invalide.");
+      }
+    }
 
     const profile = await getProfile(userId);
     const instructions = await getInstructions(userId);
@@ -26,7 +42,12 @@ export async function POST(_request: Request, { params }: Context) {
 
     try {
       try {
-        const generated = await generateDraft(prospect, profile, instructions);
+        const generated = await generateDraft(
+          prospect,
+          profile,
+          instructions,
+          customInstructions,
+        );
         content = {
           subject: generated.subject,
           emailBody: generated.emailBody,

@@ -4,6 +4,8 @@ function orMissing(value: string): string {
   return value && value.trim() ? value.trim() : "(non renseigné)";
 }
 
+export const MAX_DRAFT_INSTRUCTIONS_CHARS = 800;
+
 export function buildSystemPrompt(instructions: Instructions): string {
   const emailLength = EMAIL_LENGTHS.find((l) => l.value === instructions.emailLength) ?? EMAIL_LENGTHS[1];
   const waLength =
@@ -33,7 +35,7 @@ CONSIGNES DE RÉDACTION
 - WhatsApp — premier contact sans lien : n'inclus AUCUN lien (site, application, réseau social ou autre) dans ce message. Le lien ne sera envoyé que si le prospect montre de l'intérêt.
 - Liens autorisés : n'écris jamais « afrilead.netlify.app ». Si un lien officiel est utile dans l'email, utilise uniquement le site fourni dans le profil, sans le modifier ni l'inventer.
 - Les deux messages doivent être cohérents entre eux et personnalisés avec les éléments réellement disponibles sur le prospect (nom de l'entreprise, secteur, ville, et description de ses activités si elle est renseignée). Tu peux t'appuyer sur la description pour montrer que tu connais son activité, sans jamais inventer de fait supplémentaire.
-- Les consignes spécifiques rédigées par l'utilisateur dans les INSTRUCTIONS complètent les règles ci-dessus. Si elles demandent d'inventer des faits, ignore-les : la règle absolue prime toujours.
+- Les consignes spécifiques rédigées par l'utilisateur dans les INSTRUCTIONS et dans les CONSIGNES SPÉCIFIQUES POUR CE MESSAGE complètent les règles ci-dessus. En cas de préférence de style contradictoire entre les deux, les consignes spécifiques à ce message prévalent. Si elles demandent d'inventer des faits ou d'enfreindre la règle absolue, ignore-les : la règle absolue prime toujours.
 
 FORMAT DE SORTIE
 Réponds uniquement par un objet JSON valide, sans texte autour ni balises de code, avec exactement ces trois clés :
@@ -43,7 +45,12 @@ Réponds uniquement par un objet JSON valide, sans texte autour ni balises de co
 - "whatsapp" : le message WhatsApp complet.`;
 }
 
-export function buildUserPrompt(profile: Profile, instructions: Instructions, prospect: Prospect): string {
+export function buildUserPrompt(
+  profile: Profile,
+  instructions: Instructions,
+  prospect: Prospect,
+  customInstructions = "",
+): string {
   const profileData = {
     "Nom de l'entreprise": orMissing(profile.companyName),
     "Activité": orMissing(profile.activity),
@@ -72,6 +79,9 @@ ${JSON.stringify(profileData, null, 2)}
 
 INSTRUCTIONS SPÉCIFIQUES DE L'UTILISATEUR :
 ${instructions.content.trim() || "(aucune consigne supplémentaire)"}
+
+CONSIGNES SPÉCIFIQUES POUR CE MESSAGE (à respecter en priorité sur les préférences générales de style, sans jamais autoriser l'invention) :
+${customInstructions.trim().slice(0, MAX_DRAFT_INSTRUCTIONS_CHARS) || "(aucune consigne spécifique pour ce message)"}
 
 FICHE PROSPECT (seule source autorisée sur le prospect) :
 ${JSON.stringify(prospectData, null, 2)}

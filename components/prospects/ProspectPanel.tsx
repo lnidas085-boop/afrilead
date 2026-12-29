@@ -52,6 +52,9 @@ type DraftContent = { subject: string; emailBody: string; whatsappMessage: strin
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
+const MAX_DRAFT_INSTRUCTIONS_CHARS = 800;
+const draftInstructionsKey = (prospectId: number) => `afrilead:draft-instructions:${prospectId}`;
+
 function toContent(draft: DraftContent): DraftContent {
   return {
     subject: draft.subject,
@@ -128,6 +131,7 @@ export default function ProspectPanel({
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState("");
   const [genNotice, setGenNotice] = useState("");
+  const [customInstructions, setCustomInstructions] = useState("");
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [saveError, setSaveError] = useState("");
   const [copied, setCopied] = useState<"email" | "whatsapp" | null>(null);
@@ -194,7 +198,13 @@ export default function ProspectPanel({
     if (prospectId === null) {
       setProspect(null);
       setDraft(null);
+      setCustomInstructions("");
       return;
+    }
+    try {
+      setCustomInstructions(window.localStorage.getItem(draftInstructionsKey(prospectId)) ?? "");
+    } catch {
+      setCustomInstructions("");
     }
     void loadDetail(prospectId);
   }, [prospectId, loadDetail]);
@@ -298,7 +308,11 @@ export default function ProspectPanel({
     setGenError("");
     setGenNotice("");
     try {
-      const res = await fetch(`/api/prospects/${prospect.id}/generate`, { method: "POST" });
+      const res = await fetch(`/api/prospects/${prospect.id}/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ instructions: customInstructions.trim() }),
+      });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.error || "La génération a échoué.");
       const generated = data.draft as Draft;
@@ -374,6 +388,18 @@ export default function ProspectPanel({
 
   function updateDraft<K extends keyof DraftContent>(key: K, value: DraftContent[K]) {
     setDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
+  }
+
+  function updateCustomInstructions(value: string) {
+    const next = value.slice(0, MAX_DRAFT_INSTRUCTIONS_CHARS);
+    setCustomInstructions(next);
+    if (prospectId === null) return;
+    try {
+      if (next.trim()) window.localStorage.setItem(draftInstructionsKey(prospectId), next);
+      else window.localStorage.removeItem(draftInstructionsKey(prospectId));
+    } catch {
+      // stockage local indisponible : les consignes restent utilisables pour la session
+    }
   }
 
   /* ------------------------------- Dérivés -------------------------------- */
@@ -706,6 +732,28 @@ export default function ProspectPanel({
                         )}
                         {generating ? "Rédaction en cours…" : draft ? "Régénérer avec l'IA" : "Rédiger avec l'IA"}
                       </button>
+                    </div>
+
+                    <div className="mt-4 rounded-2xl bg-slate-50 p-3.5 ring-1 ring-inset ring-slate-900/[0.06]">
+                      <Field
+                        label="Consignes de rédaction pour ce message (optionnel)"
+                        htmlFor="draft-instructions"
+                        hint={`${customInstructions.length}/${MAX_DRAFT_INSTRUCTIONS_CHARS} caractères — appliquées au prochain clic sur « Rédiger » ou « Régénérer ». Mémorisées pour ce prospect sur cet appareil.`}
+                      >
+                        <textarea
+                          id="draft-instructions"
+                          rows={2}
+                          value={customInstructions}
+                          onChange={(event) => updateCustomInstructions(event.target.value)}
+                          maxLength={MAX_DRAFT_INSTRUCTIONS_CHARS}
+                          placeholder="Ex. : va droit au but, 3 phrases max, ton chaleureux, parle uniquement de notre offre de formation en comptabilité."
+                          className={inputBase + " leading-relaxed"}
+                        />
+                      </Field>
+                      <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                        Ces consignes cadrent l&apos;email et le message WhatsApp sans répéter tout votre profil. Elles
+                        ne peuvent jamais autoriser l&apos;IA à inventer des informations.
+                      </p>
                     </div>
 
                     {genError ? (
