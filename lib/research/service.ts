@@ -33,6 +33,7 @@ import {
   mergeResearchBrief,
   type ResearchBriefMeta,
 } from "./brief";
+import { enrichCandidatesBatch } from "./enrich";
 import { askFramingAgent } from "./framing";
 import {
   candidateDedupeKeys,
@@ -60,6 +61,7 @@ import {
   replaceResearchSources,
   setResearchCandidateExisting,
   setResearchCandidateImported,
+  updateResearchCandidateAfterEnrichment,
   updateResearchCandidateContent,
   updateResearchCandidateScore,
   updateResearchRunBriefRow,
@@ -573,16 +575,6 @@ async function pollResearchSources(userId: string, record: ResearchRunRecord): P
     return;
   }
 
-  if (getAiBackend() === "demo") {
-    await finishResearchQualificationRow(
-      userId,
-      record.id,
-      "rules",
-      "Aucun fournisseur IA n'est configuré : les scores reposent sur les règles locales.",
-    );
-    return;
-  }
-
   if (await claimResearchQualification(userId, record.id, QUALIFICATION_STALE_MS)) {
     void runQualificationInBackground(userId, record.id);
   }
@@ -721,7 +713,7 @@ async function ingestSourceItems(
 
     if (duplicate) {
       const merged = mergeFields(duplicate.fields, incoming);
-      const score = scoreCandidateByRules(merged, brief);
+      const score = scoreCandidateByRules(merged, brief, { countryCode });
       const existingProspectId =
         matchProspectId(merged, prospectIndex, countryCode) ?? duplicate.existingProspectId;
       const primaryKey = candidateDedupeKeys(merged, countryCode)[0] ?? duplicate.dedupeKey;
@@ -742,7 +734,7 @@ async function ingestSourceItems(
 
     if (sourceCount >= maxResults) continue;
 
-    const score = scoreCandidateByRules(incoming, brief);
+    const score = scoreCandidateByRules(incoming, brief, { countryCode });
     const existingProspectId = matchProspectId(incoming, prospectIndex, countryCode);
     const primaryKey =
       incomingKeys[0] ?? `name:${normalizeToken(incoming.name)}:${source}:${Date.now()}`;
@@ -769,17 +761,92 @@ async function ingestSourceItems(
   }
 }
 
+/* ------------------------------ Enrichissement ----------------------------- */
+
+function enrichmentLimit(): number {
+  const raw = Number(process.env.RESEARCH_ENRICH_LIMIT ?? "");
+  const value = Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 25;
+  return Math.min(60, Math.max(1, value));
+}
+
+async function enrichTopCandidates(
+  userId: string,
+  runId: number,
+  brief: ResearchBrief,
+  countryCode: string,
+): Promise<number> {
+  const candidates = await listResearchCandidates(userId, runId);
+  const top = candidates.slice(0, enrichmentLimit());
+  if (top.length === 0) return 0;
+  const results = await enrichCandidatesBatch(
+    top.map((candidate) => ({ fields: candidateToFields(candidate) })),
+    countryCode,
+    6,
+  );
+  let enriched = 0;
+  for (let index = 0; index < top.length; index += 1) {
+    const candidate = top[index];
+    const result = results[index];
+    if (!result) continue;
+    const score = scoreCandidateByRules(result.fields, brief, {
+      enrichment: result.enrichment,
+      countryCode,
+    });
+    await updateResearchCandidateAfterEnrichment(
+      userId,
+      candidate.id,
+      result.fields,
+      score,
+      result.enrichment,
+    );
+    enriched += 1;
+  }
+  return enriched;
+}
+
 /* --------------------------------- Qualification IA ------------------------ */
 
 async function runQualificationInBackground(userId: string, runId: number): Promise<void> {
   try {
     const record = await getResearchRunRecord(userId, runId);
     if (!record) return;
-    const candidates = await listResearchCandidates(userId, runId);
-    if (candidates.length === 0) {
+    const initialCandidates = await listResearchCandidates(userId, runId);
+    if (initialCandidates.length === 0) {
       await finishResearchQualificationRow(userId, runId, "rules", null);
       return;
     }
+
+    let enrichedCount = 0;
+    try {
+      const profile = await getProfile(userId);
+      enrichedCount = await enrichTopCandidates(
+        userId,
+        runId,
+        record.brief,
+        profile.countryCode || "33",
+      );
+    } catch {
+      // L'échec de l'enrichissement ne bloque pas la qualification : les scores
+      // par règles issus des données Apify restent valides.
+    }
+    const enrichmentNotice =
+      enrichedCount > 0
+        ? `${enrichedCount} candidat${enrichedCount > 1 ? "s" : ""} enrichi${enrichedCount > 1 ? "s" : ""} (site, email, téléphone).`
+        : null;
+
+    if (getAiBackend() === "demo") {
+      await finishResearchQualificationRow(
+        userId,
+        runId,
+        "rules",
+        [enrichmentNotice, "Aucun fournisseur IA n'est configuré : les scores reposent sur les règles locales."]
+          .filter(Boolean)
+          .join(" "),
+      );
+      return;
+    }
+
+    const candidates = await listResearchCandidates(userId, runId);
     let consumedPeriod: string | null = null;
     try {
       const consumed = await consumeCounters(userId, { aiCredits: candidates.length });
@@ -790,7 +857,9 @@ async function runQualificationInBackground(userId: string, runId: number): Prom
           userId,
           runId,
           "rules",
-          "Qualification IA non effectuée : crédits IA insuffisants sur votre offre. Scores calculés par les règles locales.",
+          [enrichmentNotice, "Qualification IA non effectuée : crédits IA insuffisants sur votre offre. Scores calculés par les règles locales."]
+            .filter(Boolean)
+            .join(" "),
         );
         return;
       }
@@ -814,6 +883,7 @@ async function runQualificationInBackground(userId: string, runId: number): Prom
         level: score.level,
         reason: score.reason,
         by: "ia",
+        breakdown: score.breakdown,
       });
     }
     if (result.scores.size === 0) {
@@ -821,16 +891,26 @@ async function runQualificationInBackground(userId: string, runId: number): Prom
         userId,
         runId,
         "rules",
-        result.error
-          ? `Qualification par IA indisponible : ${result.error} Scores calculés par les règles locales.`
-          : "Qualification par IA indisponible : scores calculés par les règles locales.",
+        [
+          enrichmentNotice,
+          result.error
+            ? `Qualification par IA indisponible : ${result.error} Scores calculés par les règles locales.`
+            : "Qualification par IA indisponible : scores calculés par les règles locales.",
+        ]
+          .filter(Boolean)
+          .join(" "),
       );
       return;
     }
-    const notice = result.error
-      ? `Qualification par IA partielle : ${result.error} Les autres candidats conservent le score par règles.`
-      : null;
-    await finishResearchQualificationRow(userId, runId, "ia", notice);
+    const notice = [
+      enrichmentNotice,
+      result.error
+        ? `Qualification par IA partielle : ${result.error} Les autres candidats conservent le score par règles.`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    await finishResearchQualificationRow(userId, runId, "ia", notice || null);
   } catch (error) {
     const detail =
       error instanceof AiError || error instanceof Error ? error.message : "erreur inattendue";

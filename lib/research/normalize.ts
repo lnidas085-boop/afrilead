@@ -1,6 +1,13 @@
 import { isValidEmail } from "../links";
-import { phoneKey } from "../phone";
-import type { ResearchBrief, ResearchCandidateLevel, ResearchSource } from "../types";
+import { normalizePhone, phoneKey } from "../phone";
+import type {
+  ResearchBrief,
+  ResearchCandidateEnrichment,
+  ResearchCandidateLevel,
+  ResearchScoreBreakdown,
+  ResearchScoreCriterion,
+  ResearchSource,
+} from "../types";
 
 /**
  * Normalisation des sorties hétérogènes des acteurs Apify vers un candidat
@@ -162,28 +169,51 @@ function pickUrl(obj: Record<string, unknown>, keys: string[]): string {
 
 const EMAIL_REGEX = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 
-export function extractEmailFromText(text: string): string {
-  const matches = text.match(EMAIL_REGEX) ?? [];
-  for (const raw of matches) {
-    const email = raw.trim().toLowerCase();
-    if (!isValidEmail(email)) continue;
-    if (/\.(png|jpe?g|gif|webp|svg|ico|css|js)$/i.test(email)) continue;
-    if (/(sentry|wixpress|example\.(com|org)|domain\.com|email\.com)/i.test(email)) continue;
-    return email.slice(0, 254);
-  }
-  return "";
+function isUsableEmail(email: string): boolean {
+  if (!isValidEmail(email)) return false;
+  if (/\.(png|jpe?g|gif|webp|svg|ico|css|js)$/i.test(email)) return false;
+  if (/(sentry|wixpress|example\.(com|org)|domain\.com|email\.com)/i.test(email)) return false;
+  return true;
 }
 
-function extractPhoneFromText(text: string): string {
+export function extractEmailsFromText(text: string, max = 5): string[] {
+  const matches = text.match(EMAIL_REGEX) ?? [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of matches) {
+    const email = raw.trim().toLowerCase().slice(0, 254);
+    if (!isUsableEmail(email) || seen.has(email)) continue;
+    seen.add(email);
+    out.push(email);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+export function extractEmailFromText(text: string): string {
+  return extractEmailsFromText(text, 1)[0] ?? "";
+}
+
+export function extractPhonesFromText(text: string, max = 5): string[] {
   const matches = text.match(/(?:\+?\d[\d\s.\-()]{7,18}\d)/g) ?? [];
-  for (const match of matches) {
-    const value = match.trim();
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of matches) {
+    const value = raw.trim();
     const digits = value.replace(/\D/g, "");
     if (digits.length < 9 || digits.length > 15) continue;
     if (!/^(?:\+|00|0)/.test(value)) continue;
-    return value.slice(0, 50);
+    const key = digits;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(value.slice(0, 50));
+    if (out.length >= max) break;
   }
-  return "";
+  return out;
+}
+
+function extractPhoneFromText(text: string): string {
+  return extractPhonesFromText(text, 1)[0] ?? "";
 }
 
 function cleanEmail(raw: string, fallbackText: string): string {
@@ -533,108 +563,331 @@ export type RuleScore = {
   score: number;
   level: ResearchCandidateLevel;
   reason: string;
+  breakdown: ResearchScoreBreakdown;
 };
 
-export function scoreCandidateByRules(fields: CandidateFields, brief: ResearchBrief): RuleScore {
-  let score = 0;
-  const reasons: string[] = [];
+const SCORE_STOP_WORDS = new Set([
+  "les", "des", "une", "pour", "avec", "dans", "sur", "par", "aux", "est", "sont", "et",
+  "the", "and", "for", "with", "from", "services", "service", "societe", "entreprise",
+  "entreprises", "cameroon", "cameroun", "afrique", "africa", "contact", "email", "mail",
+]);
 
-  if (fields.email && isValidEmail(fields.email)) {
-    score += 30;
-    reasons.push("email direct");
+function scoreTokens(value: string): string[] {
+  return Array.from(
+    new Set(
+      normalizeToken(value)
+        .split(" ")
+        .filter((token) => token.length >= 3 && !SCORE_STOP_WORDS.has(token)),
+    ),
+  );
+}
+
+function levelFromScore(score: number, disqualified: boolean): ResearchCandidateLevel {
+  if (disqualified) return "low";
+  return score >= 65 ? "qualified" : score >= 35 ? "review" : "low";
+}
+
+export function scoreCandidateByRules(
+  fields: CandidateFields,
+  brief: ResearchBrief,
+  options: {
+    enrichment?: ResearchCandidateEnrichment | null;
+    countryCode?: string;
+  } = {},
+): RuleScore {
+  const enrichment = options.enrichment ?? null;
+  const countryCode = options.countryCode ?? "33";
+  const strengths: string[] = [];
+  const weaknesses: string[] = [];
+  const disqualifiers: string[] = [];
+  const criteria: ResearchScoreCriterion[] = [];
+
+  const textAll = normalizeToken(
+    [
+      fields.name,
+      fields.sector,
+      fields.description,
+      enrichment?.siteTitle ?? "",
+      enrichment?.siteDescription ?? "",
+    ].join(" "),
+  );
+
+  /* ------------------------------ Contact (25) ---------------------------- */
+  let contactScore = 0;
+  const contactDetails: string[] = [];
+  const email = fields.email.trim().toLowerCase();
+  if (email) {
+    if (!isValidEmail(email)) {
+      weaknesses.push("email invalide");
+      contactDetails.push("email invalide");
+    } else if (enrichment?.emailStatus === "valid") {
+      contactScore += 15;
+      strengths.push("email vérifié (MX)");
+      contactDetails.push("email vérifié MX");
+    } else if (enrichment?.emailStatus === "role") {
+      contactScore += 12;
+      strengths.push("email générique vérifié");
+      contactDetails.push("email générique vérifié");
+    } else if (enrichment?.emailStatus === "no_mx") {
+      contactScore += 6;
+      weaknesses.push("email sans MX confirmé");
+      contactDetails.push("email sans MX");
+    } else if (enrichment?.emailStatus === "invalid") {
+      weaknesses.push("email invalide");
+      contactDetails.push("email invalide");
+    } else {
+      contactScore += 9;
+      strengths.push("email détecté");
+      contactDetails.push("email non vérifié");
+    }
   }
-  const phoneDigits = fields.phone.replace(/\D/g, "");
-  if (phoneDigits.length >= 9) {
-    score += 20;
-    reasons.push("téléphone");
+  const phoneNormalized = enrichment?.phoneNormalized || normalizePhone(fields.phone, countryCode) || "";
+  if (fields.phone) {
+    if (enrichment?.phoneStatus === "invalid") {
+      weaknesses.push("téléphone invalide");
+      contactDetails.push("téléphone invalide");
+    } else if (phoneNormalized) {
+      contactScore += 10;
+      strengths.push("téléphone valide");
+      contactDetails.push("téléphone valide");
+    } else {
+      weaknesses.push("téléphone à vérifier");
+      contactDetails.push("téléphone à vérifier");
+    }
   }
+  contactScore = Math.min(25, contactScore);
+  criteria.push({
+    key: "contact",
+    label: "Contact",
+    score: contactScore,
+    max: 25,
+    detail: contactDetails.length ? contactDetails.join(", ") : "aucune coordonnée",
+  });
+
+  /* ------------------------------ Secteur (20) ---------------------------- */
+  const sectorQuery = normalizeToken(`${brief.sector} ${brief.keywords.join(" ")}`).trim();
+  const sectorTokens = scoreTokens(`${brief.sector} ${brief.keywords.join(" ")}`);
+  let sectorScore = 0;
+  let sectorDetail = "secteur non confirmé";
+  if (sectorQuery && textAll.includes(sectorQuery)) {
+    sectorScore = 20;
+    sectorDetail = "correspondance directe";
+    strengths.push("secteur correspondant");
+  } else if (sectorTokens.length > 0) {
+    const hits = sectorTokens.filter((token) => textAll.includes(token)).length;
+    if (hits > 0) {
+      sectorScore = Math.min(18, Math.round((hits / Math.min(sectorTokens.length, 3)) * 18));
+      sectorDetail = `${hits} terme${hits > 1 ? "s" : ""} sur ${sectorTokens.length}`;
+      if (sectorScore >= 9) strengths.push("secteur partiellement correspondant");
+      else weaknesses.push("secteur à confirmer");
+    } else {
+      weaknesses.push("secteur non confirmé");
+    }
+  }
+  criteria.push({
+    key: "sector",
+    label: "Secteur",
+    score: sectorScore,
+    max: 20,
+    detail: sectorDetail,
+  });
+
+  /* ------------------------------- Zone (15) ------------------------------ */
+  const zoneQuery = normalizeToken(brief.location).trim();
+  const zoneTokens = scoreTokens(brief.location);
+  const geoText = normalizeToken(`${fields.city} ${fields.address} ${enrichment?.siteDescription ?? ""}`);
+  let zoneScore = 0;
+  let zoneDetail = "zone non confirmée";
+  if (zoneQuery && geoText.includes(zoneQuery)) {
+    zoneScore = 15;
+    zoneDetail = "zone confirmée";
+    strengths.push("zone correspondante");
+  } else if (zoneTokens.length > 0) {
+    const hits = zoneTokens.filter((token) => geoText.includes(token)).length;
+    if (hits > 0) {
+      zoneScore = Math.min(12, Math.round((hits / zoneTokens.length) * 12));
+      zoneDetail = `${hits} terme${hits > 1 ? "s" : ""} sur ${zoneTokens.length}`;
+      strengths.push("zone partiellement confirmée");
+    } else {
+      weaknesses.push("zone à confirmer");
+    }
+  }
+  criteria.push({
+    key: "zone",
+    label: "Zone",
+    score: zoneScore,
+    max: 15,
+    detail: zoneDetail,
+  });
+
+  /* -------------------------------- Web (15) ------------------------------ */
+  let webScore = 0;
+  const webDetails: string[] = [];
   if (fields.website) {
-    score += 20;
-    reasons.push("site web");
+    if (enrichment?.siteStatus === "unreachable") {
+      webScore += 2;
+      webDetails.push("site inaccessible");
+      weaknesses.push("site web inaccessible");
+    } else if (enrichment?.siteStatus === "active") {
+      webScore += 10;
+      webDetails.push("site actif");
+      strengths.push("site web actif");
+    } else {
+      webScore += 8;
+      webDetails.push("site détecté");
+      strengths.push("site web");
+    }
   }
-  if (fields.facebook) {
-    score += 5;
-    reasons.push("page Facebook");
+  let socialScore = 0;
+  if (fields.facebook) socialScore += 3;
+  if (fields.linkedin) socialScore += 3;
+  if (fields.instagram) socialScore += 2;
+  socialScore = Math.min(5, socialScore);
+  if (socialScore > 0) {
+    webDetails.push("réseaux sociaux");
+    if (!fields.website) strengths.push("présence sociale");
   }
-  if (fields.linkedin) {
-    score += 5;
-    reasons.push("profil LinkedIn");
-  }
-  if (fields.instagram && !fields.facebook && !fields.linkedin) {
-    score += 3;
-    reasons.push("page Instagram");
-  }
+  webScore = Math.min(15, webScore + socialScore);
+  criteria.push({
+    key: "web",
+    label: "Présence web",
+    score: webScore,
+    max: 15,
+    detail: webDetails.length ? webDetails.join(", ") : "aucune présence web",
+  });
+
+  /* ------------------------------ Signaux (15) ---------------------------- */
+  let signalsScore = 0;
+  const signalDetails: string[] = [];
   if (fields.rating !== null) {
     if (fields.rating >= 4.2) {
-      score += 10;
-      reasons.push(`note ${fields.rating.toFixed(1)}/5`);
+      signalsScore += 5;
+      signalDetails.push(`note ${fields.rating.toFixed(1)}/5`);
     } else if (fields.rating >= 3.5) {
-      score += 6;
-      reasons.push(`note ${fields.rating.toFixed(1)}/5`);
-    } else {
-      reasons.push(`note ${fields.rating.toFixed(1)}/5`);
+      signalsScore += 3;
+      signalDetails.push(`note ${fields.rating.toFixed(1)}/5`);
     }
   }
   if (fields.reviewsCount !== null) {
     if (fields.reviewsCount >= 20) {
-      score += 8;
-      reasons.push(`${fields.reviewsCount} avis`);
+      signalsScore += 5;
+      signalDetails.push(`${fields.reviewsCount} avis`);
     } else if (fields.reviewsCount >= 5) {
-      score += 4;
-      reasons.push(`${fields.reviewsCount} avis`);
+      signalsScore += 3;
+      signalDetails.push(`${fields.reviewsCount} avis`);
     } else if (fields.reviewsCount >= 1) {
-      score += 2;
-      reasons.push(`${fields.reviewsCount} avis`);
+      signalsScore += 1;
+      signalDetails.push(`${fields.reviewsCount} avis`);
     }
   }
   if (fields.followers !== null) {
     if (fields.followers >= 1000) {
-      score += 5;
-      reasons.push(`${fields.followers} abonnés`);
+      signalsScore += 4;
+      signalDetails.push(`${fields.followers} abonnés`);
     } else if (fields.followers >= 100) {
-      score += 3;
-      reasons.push(`${fields.followers} abonnés`);
+      signalsScore += 2;
+      signalDetails.push(`${fields.followers} abonnés`);
     }
   }
   if (fields.description.length >= 50) {
-    score += 4;
-    reasons.push("description détaillée");
+    signalsScore += 2;
+    signalDetails.push("description détaillée");
   }
+  signalsScore = Math.min(15, signalsScore);
+  if (signalsScore >= 8) strengths.push("signaux d'activité solides");
+  criteria.push({
+    key: "signals",
+    label: "Signaux",
+    score: signalsScore,
+    max: 15,
+    detail: signalDetails.length ? signalDetails.join(", ") : "peu de signaux d'activité",
+  });
 
-  const locationTokens = normalizeToken(brief.location)
-    .split(" ")
-    .filter((token) => token.length >= 3);
-  const geoText = normalizeToken(`${fields.city} ${fields.address}`);
-  if (locationTokens.length && geoText && locationTokens.some((token) => geoText.includes(token))) {
-    score += 8;
-    reasons.push("zone correspondante");
+  /* --------------------------- Qualité du site (10) ----------------------- */
+  let siteScore = 0;
+  const siteDetails: string[] = [];
+  if (enrichment?.siteStatus === "active") {
+    if (/^https:\/\//i.test(fields.website)) {
+      siteScore += 2;
+      siteDetails.push("HTTPS");
+    }
+    if (enrichment.siteTitle) {
+      siteScore += 2;
+      siteDetails.push("titre présent");
+    }
+    if (enrichment.siteDescription) {
+      siteScore += 3;
+      siteDetails.push("description présente");
+    }
+    if (enrichment.siteHasContactForm) {
+      siteScore += 2;
+      siteDetails.push("formulaire de contact");
+    }
+    if (enrichment.siteEmails.length > 0) {
+      siteScore += 1;
+      siteDetails.push("email sur le site");
+    }
+    siteScore = Math.min(10, siteScore);
+  } else if (fields.website) {
+    siteDetails.push("site non analysé ou inaccessible");
   }
+  criteria.push({
+    key: "site",
+    label: "Qualité du site",
+    score: siteScore,
+    max: 10,
+    detail: siteDetails.length ? siteDetails.join(", ") : "non applicable",
+  });
 
-  const sectorTokens = normalizeToken(brief.sector)
-    .split(" ")
-    .filter((token) => token.length >= 4);
-  const textAll = normalizeToken(`${fields.name} ${fields.sector} ${fields.description}`);
-  if (sectorTokens.length && sectorTokens.some((token) => textAll.includes(token))) {
-    score += 6;
-    reasons.push("secteur correspondant");
-  }
-
+  /* ---------------------------- Éliminatoires ----------------------------- */
   const exclusionHit = brief.exclusions.find((exclusion) => {
-    const tokens = normalizeToken(exclusion)
-      .split(" ")
-      .filter((token) => token.length >= 3);
+    const tokens = scoreTokens(exclusion);
     return tokens.length > 0 && tokens.every((token) => textAll.includes(token));
   });
   if (exclusionHit) {
-    score = Math.max(0, score - 35);
-    reasons.push(`critère d'exclusion repéré (« ${exclusionHit} »)`);
+    disqualifiers.push(`critère d'exclusion repéré (« ${exclusionHit} »)`);
+  }
+  const hasUsableEmail = Boolean(email && isValidEmail(email) && enrichment?.emailStatus !== "invalid");
+  const hasUsablePhone = Boolean(phoneNormalized && enrichment?.phoneStatus !== "invalid");
+  const hasWebPresence = Boolean(
+    fields.website || fields.facebook || fields.linkedin || fields.instagram,
+  );
+  if (!hasUsableEmail && !hasUsablePhone && !hasWebPresence) {
+    disqualifiers.push("aucune coordonnée ni présence web vérifiable");
   }
 
-  score = Math.min(100, Math.max(0, Math.round(score)));
-  const level: ResearchCandidateLevel = score >= 65 ? "qualified" : score >= 35 ? "review" : "low";
-  let reason = reasons.length
-    ? reasons.join(", ")
-    : "aucune coordonnée ni site détecté : à vérifier manuellement";
-  reason = reason.charAt(0).toUpperCase() + reason.slice(1) + ".";
-  return { score, level, reason };
+  const disqualified = disqualifiers.length > 0;
+  let score = disqualified
+    ? 0
+    : Math.min(
+        100,
+        Math.max(
+          0,
+          Math.round(criteria.reduce((sum, criterion) => sum + criterion.score, 0)),
+        ),
+      );
+  const level = levelFromScore(score, disqualified);
+
+  let reason: string;
+  if (disqualified) {
+    reason = `Écarté : ${disqualifiers.join(" ; ")}.`;
+  } else {
+    const strongPart = strengths.length
+      ? `Points forts : ${Array.from(new Set(strengths)).slice(0, 4).join(", ")}.`
+      : "Aucun signal fort détecté.";
+    const weakPart = weaknesses.length
+      ? ` À vérifier : ${Array.from(new Set(weaknesses)).slice(0, 3).join(", ")}.`
+      : "";
+    reason = `${strongPart}${weakPart}`;
+  }
+  reason = reason.charAt(0).toUpperCase() + reason.slice(1);
+
+  const breakdown: ResearchScoreBreakdown = {
+    total: score,
+    criteria,
+    disqualifiers,
+    strengths: Array.from(new Set(strengths)),
+    weaknesses: Array.from(new Set(weaknesses)),
+  };
+  return { score, level, reason, breakdown };
 }

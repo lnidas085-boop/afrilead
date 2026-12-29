@@ -294,6 +294,43 @@ export type ResearchSourceRun = {
   finishedAt: string | null;
 };
 
+export type ResearchEmailStatus = "valid" | "role" | "no_mx" | "invalid" | "unverified";
+export type ResearchPhoneStatus = "valid" | "invalid" | "unverified";
+export type ResearchSiteStatus = "active" | "unreachable" | "none";
+
+export type ResearchCandidateEnrichment = {
+  emailStatus: ResearchEmailStatus;
+  emailDomain: string;
+  emailMx: boolean;
+  phoneStatus: ResearchPhoneStatus;
+  phoneNormalized: string;
+  siteStatus: ResearchSiteStatus;
+  siteStatusCode: number | null;
+  siteTitle: string;
+  siteDescription: string;
+  siteEmails: string[];
+  sitePhones: string[];
+  siteHasContactForm: boolean;
+  checkedAt: string;
+};
+
+export type ResearchScoreCriterion = {
+  key: "contact" | "sector" | "zone" | "web" | "signals" | "site";
+  label: string;
+  score: number;
+  max: number;
+  detail: string;
+};
+
+export type ResearchScoreBreakdown = {
+  total: number;
+  criteria: ResearchScoreCriterion[];
+  disqualifiers: string[];
+  strengths: string[];
+  weaknesses: string[];
+  aiAdjustment?: number;
+};
+
 export type ResearchCandidate = {
   id: number;
   runId: number;
@@ -317,6 +354,8 @@ export type ResearchCandidate = {
   level: ResearchCandidateLevel;
   scoreReason: string;
   scoreBy: "ia" | "rules";
+  scoreBreakdown: ResearchScoreBreakdown | null;
+  enrichment: ResearchCandidateEnrichment | null;
   existingProspectId: number | null;
   importedProspectId: number | null;
   createdAt: string;

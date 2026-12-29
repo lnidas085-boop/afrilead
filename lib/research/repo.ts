@@ -3,12 +3,14 @@ import {
   RESEARCH_SOURCES,
   type ResearchBrief,
   type ResearchCandidate,
+  type ResearchCandidateEnrichment,
   type ResearchCandidateLevel,
   type ResearchMessage,
   type ResearchMode,
   type ResearchQualificationStatus,
   type ResearchRunStatus,
   type ResearchRunSummary,
+  type ResearchScoreBreakdown,
   type ResearchSource,
   type ResearchSourceRun,
   type ResearchSourceStatus,
@@ -79,6 +81,8 @@ type CandidateRow = {
   level: string;
   score_reason: string;
   score_by: string;
+  score_breakdown_json: unknown;
+  enrichment_json: unknown;
   existing_prospect_id: string | number | null;
   imported_prospect_id: string | number | null;
   created_at: Date | string;
@@ -87,6 +91,62 @@ type CandidateRow = {
 const RUN_STATUSES: ResearchRunStatus[] = ["framing", "ready", "running", "completed", "failed"];
 const SOURCE_STATUSES: ResearchSourceStatus[] = ["pending", "running", "succeeded", "failed"];
 const LEVELS: ResearchCandidateLevel[] = ["qualified", "review", "low"];
+
+let candidateColumnsPromise: Promise<void> | null = null;
+
+/** Ajoute à la demande les colonnes d'enrichissement et de score détaillé (idempotent). */
+async function ensureResearchCandidateColumns(): Promise<void> {
+  if (!candidateColumnsPromise) {
+    candidateColumnsPromise = (async () => {
+      await query(
+        "ALTER TABLE research_candidates ADD COLUMN IF NOT EXISTS score_breakdown_json jsonb",
+      );
+      await query(
+        "ALTER TABLE research_candidates ADD COLUMN IF NOT EXISTS enrichment_json jsonb",
+      );
+    })().catch((error) => {
+      candidateColumnsPromise = null;
+      throw error;
+    });
+  }
+  await candidateColumnsPromise;
+}
+
+function parseBreakdown(raw: unknown): ResearchScoreBreakdown | null {
+  const parsed = parseJsonValue<unknown>(raw, null);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const record = parsed as Partial<ResearchScoreBreakdown>;
+  if (!Array.isArray(record.criteria)) return null;
+  return {
+    total: Number(record.total ?? 0),
+    criteria: record.criteria,
+    disqualifiers: Array.isArray(record.disqualifiers) ? record.disqualifiers : [],
+    strengths: Array.isArray(record.strengths) ? record.strengths : [],
+    weaknesses: Array.isArray(record.weaknesses) ? record.weaknesses : [],
+    ...(typeof record.aiAdjustment === "number" ? { aiAdjustment: record.aiAdjustment } : {}),
+  };
+}
+
+function parseEnrichment(raw: unknown): ResearchCandidateEnrichment | null {
+  const parsed = parseJsonValue<unknown>(raw, null);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const record = parsed as Partial<ResearchCandidateEnrichment>;
+  return {
+    emailStatus: record.emailStatus ?? "unverified",
+    emailDomain: record.emailDomain ?? "",
+    emailMx: Boolean(record.emailMx),
+    phoneStatus: record.phoneStatus ?? "unverified",
+    phoneNormalized: record.phoneNormalized ?? "",
+    siteStatus: record.siteStatus ?? "none",
+    siteStatusCode: record.siteStatusCode ?? null,
+    siteTitle: record.siteTitle ?? "",
+    siteDescription: record.siteDescription ?? "",
+    siteEmails: Array.isArray(record.siteEmails) ? record.siteEmails : [],
+    sitePhones: Array.isArray(record.sitePhones) ? record.sitePhones : [],
+    siteHasContactForm: Boolean(record.siteHasContactForm),
+    checkedAt: record.checkedAt ?? "",
+  };
+}
 
 const EMPTY_BRIEF: ResearchBrief = {
   sector: "",
@@ -409,6 +469,8 @@ function mapCandidate(row: CandidateRow): ResearchCandidate {
     level: (LEVELS.includes(row.level as ResearchCandidateLevel) ? row.level : "low") as ResearchCandidateLevel,
     scoreReason: row.score_reason,
     scoreBy: row.score_by === "ia" ? "ia" : "rules",
+    scoreBreakdown: parseBreakdown(row.score_breakdown_json),
+    enrichment: parseEnrichment(row.enrichment_json),
     existingProspectId:
       row.existing_prospect_id === null || row.existing_prospect_id === undefined
         ? null
@@ -434,6 +496,7 @@ export async function listResearchCandidateFieldsRecords(
   userId: string,
   runId: number,
 ): Promise<ResearchCandidateFieldsRecord[]> {
+  await ensureResearchCandidateColumns();
   const rows = await query<CandidateRow>(
     "SELECT * FROM research_candidates WHERE user_id = $1 AND run_id = $2 ORDER BY id ASC",
     [userId, runId],
@@ -480,6 +543,7 @@ export async function listResearchCandidates(
   userId: string,
   runId: number,
 ): Promise<ResearchCandidate[]> {
+  await ensureResearchCandidateColumns();
   const rows = await query<CandidateRow>(
     "SELECT * FROM research_candidates WHERE user_id = $1 AND run_id = $2 ORDER BY score DESC, id ASC",
     [userId, runId],
@@ -487,22 +551,31 @@ export async function listResearchCandidates(
   return rows.map(mapCandidate);
 }
 
+export type RuleScorePayload = {
+  score: number;
+  level: ResearchCandidateLevel;
+  reason: string;
+  breakdown?: ResearchScoreBreakdown | null;
+};
+
 export async function insertResearchCandidate(
   userId: string,
   runId: number,
   source: ResearchSource,
   dedupeKey: string,
   fields: CandidateFields,
-  score: { score: number; level: ResearchCandidateLevel; reason: string },
+  score: RuleScorePayload,
   existingProspectId: number | null,
 ): Promise<ResearchCandidate> {
+  await ensureResearchCandidateColumns();
   const rows = await query<CandidateRow>(
     `INSERT INTO research_candidates (
        user_id, run_id, source, dedupe_key, name, sector, city, address, phone, email, website,
        facebook, linkedin, instagram, rating, reviews_count, followers, description, source_url,
-       score, level, score_reason, score_by, existing_prospect_id, imported_prospect_id, created_at
+       score, level, score_reason, score_by, score_breakdown_json, enrichment_json,
+       existing_prospect_id, imported_prospect_id, created_at
      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
-       $20, $21, $22, 'rules', $23, NULL, $24)
+       $20, $21, $22, 'rules', $23::jsonb, NULL, $24, NULL, $25)
      RETURNING *`,
     [
       userId,
@@ -527,6 +600,7 @@ export async function insertResearchCandidate(
       score.score,
       score.level,
       score.reason,
+      score.breakdown ? JSON.stringify(score.breakdown) : null,
       existingProspectId,
       nowIso(),
     ],
@@ -539,15 +613,16 @@ export async function updateResearchCandidateContent(
   id: number,
   dedupeKey: string,
   fields: CandidateFields,
-  score: { score: number; level: ResearchCandidateLevel; reason: string },
+  score: RuleScorePayload,
   existingProspectId: number | null,
 ): Promise<void> {
+  await ensureResearchCandidateColumns();
   await query(
     `UPDATE research_candidates SET
        dedupe_key = $3, name = $4, sector = $5, city = $6, address = $7, phone = $8, email = $9, website = $10,
        facebook = $11, linkedin = $12, instagram = $13, rating = $14, reviews_count = $15, followers = $16,
        description = $17, source_url = $18, score = $19, level = $20, score_reason = $21, score_by = 'rules',
-       existing_prospect_id = $22
+       score_breakdown_json = $22::jsonb, existing_prospect_id = $23
      WHERE user_id = $1 AND id = $2`,
     [
       userId,
@@ -571,7 +646,42 @@ export async function updateResearchCandidateContent(
       score.score,
       score.level,
       score.reason,
+      score.breakdown ? JSON.stringify(score.breakdown) : null,
       existingProspectId,
+    ],
+  );
+}
+
+/** Met à jour un candidat enrichi (site/email/téléphone) et son score par règles. */
+export async function updateResearchCandidateAfterEnrichment(
+  userId: string,
+  id: number,
+  fields: CandidateFields,
+  score: RuleScorePayload,
+  enrichment: ResearchCandidateEnrichment,
+): Promise<void> {
+  await ensureResearchCandidateColumns();
+  await query(
+    `UPDATE research_candidates SET
+       phone = $3, email = $4, website = $5, facebook = $6, linkedin = $7, instagram = $8,
+       description = $9, score = $10, level = $11, score_reason = $12, score_by = 'rules',
+       score_breakdown_json = $13::jsonb, enrichment_json = $14::jsonb
+     WHERE user_id = $1 AND id = $2`,
+    [
+      userId,
+      id,
+      fields.phone,
+      fields.email,
+      fields.website,
+      fields.facebook,
+      fields.linkedin,
+      fields.instagram,
+      fields.description,
+      score.score,
+      score.level,
+      score.reason,
+      score.breakdown ? JSON.stringify(score.breakdown) : null,
+      JSON.stringify(enrichment),
     ],
   );
 }
@@ -579,11 +689,29 @@ export async function updateResearchCandidateContent(
 export async function updateResearchCandidateScore(
   userId: string,
   id: number,
-  score: { score: number; level: ResearchCandidateLevel; reason: string; by: "ia" | "rules" },
+  score: {
+    score: number;
+    level: ResearchCandidateLevel;
+    reason: string;
+    by: "ia" | "rules";
+    breakdown?: ResearchScoreBreakdown | null;
+  },
 ): Promise<void> {
+  await ensureResearchCandidateColumns();
   await query(
-    "UPDATE research_candidates SET score = $3, level = $4, score_reason = $5, score_by = $6 WHERE user_id = $1 AND id = $2",
-    [userId, id, score.score, score.level, score.reason, score.by],
+    `UPDATE research_candidates
+     SET score = $3, level = $4, score_reason = $5, score_by = $6,
+         score_breakdown_json = COALESCE($7::jsonb, score_breakdown_json)
+     WHERE user_id = $1 AND id = $2`,
+    [
+      userId,
+      id,
+      score.score,
+      score.level,
+      score.reason,
+      score.by,
+      score.breakdown ? JSON.stringify(score.breakdown) : null,
+    ],
   );
 }
 

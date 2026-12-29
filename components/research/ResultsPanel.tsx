@@ -88,6 +88,13 @@ function CandidateCard({
   if (candidate.reviewsCount !== null) stats.push(`${formatCount(candidate.reviewsCount)} avis`);
   if (candidate.followers !== null) stats.push(`${formatCount(candidate.followers)} abonnés`);
   const tel = candidate.phone.replace(/[^\d+]/g, "");
+  const enrichment = candidate.enrichment;
+  const emailVerified =
+    enrichment?.emailStatus === "valid" || enrichment?.emailStatus === "role";
+  const phoneVerified = enrichment?.phoneStatus === "valid";
+  const siteActive = enrichment?.siteStatus === "active";
+  const breakdown = candidate.scoreBreakdown;
+  const criteria = breakdown?.criteria ?? [];
 
   return (
     <article
@@ -124,11 +131,33 @@ function CandidateCard({
                 {LEVEL_LABELS[candidate.level]} · {candidate.score}/100
               </Badge>
               <Badge tone={candidate.scoreBy === "ia" ? "violet" : "slate"}>
-                {candidate.scoreBy === "ia" ? "Score IA" : "Score règles"}
+                {candidate.scoreBy === "ia" ? "Score enrichi + IA" : "Score enrichi"}
               </Badge>
               <Badge tone="sky">{RESEARCH_SOURCE_LABELS[candidate.source]}</Badge>
             </div>
           </div>
+
+          {enrichment ? (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {emailVerified ? (
+                <Badge tone="emerald">Email vérifié</Badge>
+              ) : enrichment.emailStatus === "no_mx" ? (
+                <Badge tone="amber">Email sans MX</Badge>
+              ) : enrichment.emailStatus === "invalid" ? (
+                <Badge tone="rose">Email invalide</Badge>
+              ) : null}
+              {phoneVerified ? (
+                <Badge tone="emerald">Téléphone valide</Badge>
+              ) : enrichment.phoneStatus === "invalid" ? (
+                <Badge tone="amber">Téléphone à vérifier</Badge>
+              ) : null}
+              {siteActive ? (
+                <Badge tone="emerald">Site actif</Badge>
+              ) : enrichment.siteStatus === "unreachable" ? (
+                <Badge tone="amber">Site inaccessible</Badge>
+              ) : null}
+            </div>
+          ) : null}
 
           {candidate.importedProspectId ? (
             <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -222,9 +251,39 @@ function CandidateCard({
             </p>
           ) : null}
 
+          {criteria.length > 0 ? (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {criteria.map((criterion) => (
+                <span
+                  key={criterion.key}
+                  title={criterion.detail}
+                  className={cx(
+                    "inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10.5px] font-semibold ring-1",
+                    criterion.score === 0
+                      ? "bg-slate-50 text-slate-500 ring-slate-200"
+                      : criterion.score / criterion.max >= 0.6
+                        ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
+                        : "bg-amber-50 text-amber-700 ring-amber-200",
+                  )}
+                >
+                  {criterion.label}
+                  <span className="tabular-nums">
+                    {criterion.score}/{criterion.max}
+                  </span>
+                </span>
+              ))}
+            </div>
+          ) : null}
+
           <p className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-[11.5px] leading-relaxed text-slate-600 ring-1 ring-slate-100">
             <span className="font-semibold text-slate-700">Justification : </span>
             {candidate.scoreReason}
+            {typeof breakdown?.aiAdjustment === "number" && breakdown.aiAdjustment !== 0 ? (
+              <span className="mt-1 block text-[10.5px] font-semibold text-violet-700">
+                Ajustement IA : {breakdown.aiAdjustment > 0 ? "+" : ""}
+                {breakdown.aiAdjustment} point{Math.abs(breakdown.aiAdjustment) > 1 ? "s" : ""}
+              </span>
+            ) : null}
           </p>
         </div>
       </div>
@@ -369,11 +428,11 @@ export default function ResultsPanel({
           action={
             run.qualification === "pending" ? (
               <Badge tone="brand" icon={LoaderCircle} className="[&>svg]:animate-spin">
-                Qualification IA en cours…
+                Enrichissement et qualification en cours…
               </Badge>
             ) : run.qualification === "done" ? (
               <Badge tone={run.qualificationBy === "ia" ? "violet" : "slate"}>
-                {run.qualificationBy === "ia" ? "Qualifié par IA" : "Qualifié par règles"}
+                {run.qualificationBy === "ia" ? "Enrichi + IA" : "Enrichi par règles"}
               </Badge>
             ) : null
           }
