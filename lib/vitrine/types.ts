@@ -43,6 +43,11 @@ export type VitrineDocument = {
   updatedAt: string;
 };
 
+export type VitrineDocumentPreview = {
+  document: VitrineDocument;
+  chunks: { position: number; content: string }[];
+};
+
 export type VitrineRequestStatus = "nouveau" | "en_cours" | "traite";
 
 export type VitrineRequest = {

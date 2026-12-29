@@ -34,6 +34,7 @@ import type {
   PublicChatSource,
   VitrineDashboard,
   VitrineDocument,
+  VitrineDocumentPreview,
   VitrineRequest,
   VitrineRequestStatus,
   VitrineService,
@@ -730,7 +731,22 @@ function DocumentsTab({ dashboard, onReload }: { dashboard: VitrineDashboard; on
   const [busy, setBusy] = useState<"file" | "url" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [preview, setPreview] = useState<VitrineDocumentPreview | null>(null);
+  const [previewLoadingId, setPreviewLoadingId] = useState<number | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const openPreview = async (id: number) => {
+    setPreviewLoadingId(id);
+    setPreviewError(null);
+    const result = await fetchJson<VitrineDocumentPreview>(`/api/vitrine/documents/${id}`);
+    setPreviewLoadingId(null);
+    if (!result.ok || !result.data) {
+      setPreviewError(result.error ?? "Impossible de charger le contenu du document.");
+      return;
+    }
+    setPreview(result.data);
+  };
 
   const uploadFile = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -861,6 +877,7 @@ function DocumentsTab({ dashboard, onReload }: { dashboard: VitrineDashboard; on
 
       {error ? <Alert tone="danger">{error}</Alert> : null}
       {notice ? <Alert tone="success">{notice}</Alert> : null}
+      {previewError ? <Alert tone="danger">{previewError}</Alert> : null}
 
       <div className={cx(cardBase, "p-5 sm:p-6")}>
         <SectionHeading
@@ -892,14 +909,90 @@ function DocumentsTab({ dashboard, onReload }: { dashboard: VitrineDashboard; on
                     <p className="mt-1 text-xs text-slate-500">{doc.charCount.toLocaleString("fr-FR")} caractères indexés</p>
                   )}
                 </div>
-                <button type="button" className={cx(btnDanger, btnSmall)} onClick={() => void remove(doc.id)} aria-label="Supprimer le document">
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    className={cx(btnSecondary, btnSmall)}
+                    onClick={() => void openPreview(doc.id)}
+                    disabled={previewLoadingId === doc.id}
+                  >
+                    {previewLoadingId === doc.id ? <Spinner /> : <Eye className="h-3.5 w-3.5" />}
+                    Aperçu
+                  </button>
+                  <button type="button" className={cx(btnDanger, btnSmall)} onClick={() => void remove(doc.id)} aria-label="Supprimer le document">
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
         )}
       </div>
+
+      {preview ? (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-ink-950/60 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Contenu du document ${preview.document.title}`}
+          onClick={() => setPreview(null)}
+        >
+          <div
+            className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-200"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-slate-100 p-5">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-display text-lg font-bold tracking-tight text-slate-900">
+                    {preview.document.title}
+                  </h3>
+                  <Badge tone="slate">{preview.document.sourceType.toUpperCase()}</Badge>
+                  <Badge tone={preview.document.status === "ready" ? "emerald" : "rose"}>
+                    {preview.document.status === "ready" ? `${preview.chunks.length} extraits` : "Échec"}
+                  </Badge>
+                </div>
+                {preview.document.sourceUrl ? (
+                  <p className="mt-1 truncate text-xs text-slate-500">{preview.document.sourceUrl}</p>
+                ) : preview.document.filename ? (
+                  <p className="mt-1 truncate text-xs text-slate-500">{preview.document.filename}</p>
+                ) : null}
+                <p className="mt-1 text-xs text-slate-500">
+                  Contenu extrait et indexé pour l&apos;assistant — {preview.document.charCount.toLocaleString("fr-FR")} caractères.
+                </p>
+              </div>
+              <button
+                type="button"
+                className={cx(btnGhost, btnSmall)}
+                onClick={() => setPreview(null)}
+                aria-label="Fermer l'aperçu"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto bg-slate-50 p-5">
+              {preview.document.status === "error" ? (
+                <Alert tone="danger" title="Document non indexé">
+                  {preview.document.error || "Le contenu n'a pas pu être extrait."}
+                </Alert>
+              ) : preview.chunks.length === 0 ? (
+                <p className="text-sm text-slate-500">Aucun contenu extrait pour ce document.</p>
+              ) : (
+                <div className="space-y-4">
+                  {preview.chunks.map((chunk, index) => (
+                    <section key={`${chunk.position}-${index}`} className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+                      <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+                        Extrait {index + 1}
+                      </p>
+                      <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{chunk.content}</p>
+                    </section>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

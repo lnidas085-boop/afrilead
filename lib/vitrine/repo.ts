@@ -380,6 +380,31 @@ export async function createVitrineDocument(
   return doc;
 }
 
+export async function getVitrineDocumentPreview(
+  userId: string,
+  id: number,
+): Promise<{ document: VitrineDocument; chunks: { position: number; content: string }[] } | null> {
+  await ensureVitrineSchema();
+  const rows = await query<DocumentRow>(
+    "SELECT * FROM vitrine_documents WHERE user_id = $1 AND id = $2 LIMIT 1",
+    [userId, id],
+  );
+  if (!rows[0]) return null;
+  const chunks = await query<{ position: number; content: string }>(
+    `SELECT position, content FROM vitrine_chunks
+      WHERE user_id = $1 AND document_id = $2
+      ORDER BY position ASC, id ASC`,
+    [userId, id],
+  );
+  return {
+    document: mapDocument(rows[0]),
+    chunks: chunks.map((chunk) => ({
+      position: Number(chunk.position ?? 0),
+      content: chunk.content,
+    })),
+  };
+}
+
 export async function deleteVitrineDocument(userId: string, id: number): Promise<boolean> {
   await ensureVitrineSchema();
   await query("DELETE FROM vitrine_chunks WHERE user_id = $1 AND document_id = $2", [userId, id]);
