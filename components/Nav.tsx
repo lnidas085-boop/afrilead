@@ -8,6 +8,7 @@ import {
   ChartColumn,
   CreditCard,
   FileSearch,
+  Globe,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -39,6 +40,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
       { href: "/", label: "Tableau de bord", description: "Vue d'ensemble", icon: LayoutDashboard },
       { href: "/prospects", label: "Prospects", description: "Tableau et import CSV", icon: Users },
       { href: "/recherche", label: "Recherche", description: "Agent IA via Apify", icon: Search, chip: "IA" },
+      { href: "/vitrine", label: "Ma vitrine", description: "Page publique & assistant client", icon: Globe, chip: "NOUVEAU" },
       { href: "/whatsapp", label: "WhatsApp IA", description: "Agent autonome WhatsApp", icon: MessageCircle, chip: "IA" },
       { href: "/appels-offres", label: "Appels d'offres", description: "BOAMP et analyse PDF", icon: FileSearch, chip: "BETA" },
       { href: "/assistant", label: "Assistant IA", description: "Chat et conseils", icon: Sparkles, chip: "IA" },
@@ -254,7 +256,10 @@ export default function Nav() {
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const [whatsappAllowed, setWhatsappAllowed] = useState(false);
   const [analyticsAdmin, setAnalyticsAdmin] = useState(false);
-  const isAuthPage = pathname.startsWith("/auth") || pathname.startsWith("/onboarding");
+  const isAuthPage =
+    pathname.startsWith("/auth") ||
+    pathname.startsWith("/onboarding") ||
+    pathname.startsWith("/v/");
 
   useEffect(() => {
     if (isAuthPage) return;
