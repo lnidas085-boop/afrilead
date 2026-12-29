@@ -151,15 +151,20 @@ const APP_LINK_KEYWORDS =
  * Garantit que le lien cliquable de l'application figure dans les messages qui
  * présentent l'outil (premier message, essai gratuit, démo, inscription).
  */
+// Anciens domaines publics : s'ils réapparaissent (instructions, historique, IA),
+// on les remplace systématiquement par le lien officiel courant.
+const LEGACY_APP_LINK = /(?:https?:\/\/)?(?:www\.)?afrilead\.netlify\.app(?:\/[^\s)]*)?/gi;
+
 function withOfficialAppLink(
   reply: string | null,
   url: string,
   kind: AgentJobKind,
 ): string | null {
   if (!reply) return reply;
-  if (reply.toLowerCase().includes(url.toLowerCase())) return reply;
-  if (kind !== "initial" && !APP_LINK_KEYWORDS.test(reply)) return reply;
-  const trimmed = reply.trim();
+  const sanitized = reply.replace(LEGACY_APP_LINK, url);
+  if (sanitized.toLowerCase().includes(url.toLowerCase())) return sanitized;
+  if (kind !== "initial" && !APP_LINK_KEYWORDS.test(sanitized)) return sanitized;
+  const trimmed = sanitized.trim();
   const suffix = `\n\n${url}`;
   const maxBase = Math.max(200, 1800 - suffix.length);
   const base = trimmed.length > maxBase ? trimmed.slice(0, maxBase).trimEnd() : trimmed;
